@@ -252,8 +252,25 @@ with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         settings = prefs()
         settings["theme"] = "removed-theme"
         config.write_text(json.dumps(settings))
+        # An older pane closed in Discussion. Keep its answer, not its retired screen.
+        pos = v["position"]
+        pos.update(discussion="old-note", history=True, discussionOffset=1)
+        next((base / "state").glob("*.view")).write_text(json.dumps(v))
+        review_path = next((base / "state").glob("*.json"))
+        review = json.loads(review_path.read_text())
+        anchor = pos["anchor"]
+        review["comments"].append(dict(id="old-note", thread="old-thread", section=pos["pear"],
+            revision=pos["revision"], title="Second pear", comparison="fixture", evidence="fixture",
+            kind="Question", text="What changed?", answer="Existing saved answer", unread=True,
+            target=dict(region=anchor["region"], path=anchor["path"], start=anchor["number"],
+                        end=anchor["number"], excerpt="+needle-two")))
+        review_path.write_text(json.dumps(review))
         launch()
-        frame("Unavailable theme: removed-theme")
+        assert "needle-two" in frame("Unavailable theme: removed-theme")
+        send("ctT?")
+        assert "ASK" in frame("Existing saved answer")
+        send("\x1b")
+        frame("[ prev")
         lock = config.with_suffix(".json.lock")
         lock.write_text("fixture")
         send("W")

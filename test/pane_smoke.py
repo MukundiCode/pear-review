@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
         pane = launch(['node', str(PACKAGE/'dist/pane.js'), '--connect', re.search(pattern, output[pi])[0]], 64)
         wait(lambda: data().get('analysis', {}).get('sections'), 'Grouping failed')
         print('Connected and grouped in active Pi session.', flush=True)
-        os.write(pane, b'\r]cDo not save this.')
+        os.write(pane, b'\r]AnDo not save this.')
         wait(lambda:'Do not save this.' in output[pane], 'Draft not typed'); output[pane]=''
         os.write(pane,b'\x1b'); wait(lambda:'[ prev' in output[pane], 'Draft did not close')
         os.write(pane, b'?What value is in price.txt?\rAnswer briefly.\x13')
@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as tmp:
         print('Inline question and follow-up answered in the same thread.', flush=True)
         output[pane]=''; os.write(pane,b'\x1b'); wait(lambda:'[ prev' in output[pane] and '? reply' in output[pane] and 'Pi: ' in output[pane], 'Esc did not return focus with chat still pinned')
         if os.getenv('PEAR_SMOKE_EDITS'):
-            os.write(pane, b'cChange price.txt to contain 3 rather than 2.\x13A\r')
+            os.write(pane, b'AnChange price.txt to contain 3 rather than 2.\x13A\r')
             wait(lambda: any(n.get('answer') and n['kind']=='Edit request' for n in data().get('comments',[])), 'No edit result')
             assert (root/'price.txt').read_text().strip()=='3'; print('Explicit apply edited fixture.', flush=True)
     finally:

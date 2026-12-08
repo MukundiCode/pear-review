@@ -294,28 +294,6 @@ export type InlineComposer = {
   };
 };
 
-function composerRows(editor: InlineComposer, width: number, height: number) {
-  const inner = width - 4;
-  const rule = (label: string) => {
-    const s = clip(label, width - 2);
-    return s + "─".repeat(Math.max(0, width - 2 - visibleWidth(s)));
-  };
-  const edge = (s: string) =>
-    mono()
-      ? s
-      : `\x1b[${colors ? "38;2;" + colors.border : "38;5;110"}m${s}\x1b[39m`;
-  const { rows, caretRow } = inputRows(editor, inner);
-  const limit = Math.min(5, Math.max(1, height - 2));
-  const start = Math.max(0, caretRow - limit + 1);
-  return [
-    edge("╭" + rule(" " + clean(editor.label) + " ") + "╮"),
-    ...rows
-      .slice(start, start + limit)
-      .map((s) => edge("│") + " " + pad(s, inner) + " " + edge("│")),
-    edge("╰" + rule(" ^S save · Esc cancel ") + "╯"),
-  ];
-}
-
 function inputRows(editor: InlineComposer, inner: number) {
   // Use a private control marker only after sanitizing user input, so it cannot
   // be confused with a cursor-like glyph the reviewer actually typed.
@@ -412,13 +390,15 @@ export function askCard(
         "heading",
       ),
     ];
-  const hint = inner >= 36 ? "[z] fold [Esc]" : "[z]";
+  const hint = !e.ask ? "not sent" : inner >= 36 ? "[z] fold [Esc]" : "[z]";
   const header = band(
     justify(
       fg(
-        e.wholePear
-          ? "✦ Ask this pear · whole group · read-only"
-          : `✦ ASK · ${ref} · read-only`,
+        !e.ask
+          ? clean(e.label)
+          : e.wholePear
+            ? "✦ Ask this pear · whole group · read-only"
+            : `✦ ASK · ${ref} · read-only`,
         81,
       ),
       hint,
@@ -428,9 +408,11 @@ export function askCard(
   const inactive = e.pinned || e.wholePear?.focused === false;
   const send = inactive
     ? "? reply"
-    : inner >= 30
-      ? "^S send · Esc"
-      : "^S · Esc";
+    : !e.ask
+      ? "^S save"
+      : inner >= 30
+        ? "^S send · Esc"
+        : "^S · Esc";
   const inputWidth = Math.max(2, inner - 3 - visibleWidth(send));
   const { rows, caretRow } = inputRows(e, inputWidth);
   const limit = Math.min(4, Math.max(1, h - (e.chat ? 3 : 1)), rows.length);
@@ -438,7 +420,12 @@ export function askCard(
   const input = rows.slice(first, first + limit).map((s, i) => {
     const value = !e.text
       ? (inactive ? " " : inv(" ")) +
-        dim(clip(e.chat ? "Follow-up…" : "Ask…", inputWidth - 1))
+        dim(
+          clip(
+            !e.ask ? "Describe the edit…" : e.chat ? "Follow-up…" : "Ask…",
+            inputWidth - 1,
+          ),
+        )
       : s;
     const text = (i ? "  " : fg("> ", 81)) + value;
     return band(i === 0 ? justify(text, send) : text, "input");
@@ -530,7 +517,6 @@ export function diffViewport(
         ? layout.right
         : layout.left
       : width;
-  const inset = boxWidth < width && rightBox ? layout.left + 1 : 0;
   const line = lines[editorPos];
   const before =
     layout.side && anchor.part === "code"
@@ -540,33 +526,28 @@ export function diffViewport(
   const aligned = n ? `${before ? "Before" : "After"} :${n}` : "pear";
   const box = !editor
     ? []
-    : !editor.ask
-      ? composerRows(editor, boxWidth, Math.max(3, height - 2)).map(
-          (s) => " ".repeat(inset) + s,
-        )
-      : askCard(
-          editor,
-          boxWidth,
-          Math.max(3, height - 1),
-          n ? (before ? "L" : "R") + n : "pear",
-          aligned,
-        ).map((s, i, card) => {
-          if (boxWidth === width) return s;
-          const other = width - boxWidth - 1;
-          const cue =
-            i === Math.floor(card.length / 2)
-              ? clip(`(aligned to ${aligned})`, other)
-              : "";
-          const filler = shade(
-            pad(
-              " ".repeat(Math.floor((other - visibleWidth(cue)) / 2)) +
-                dim(cue),
-              other,
-            ),
-            "alignment",
-          );
-          return rightBox ? filler + dim("│") + s : s + dim("│") + filler;
-        });
+    : askCard(
+        editor,
+        boxWidth,
+        Math.max(3, height - 1),
+        n ? (before ? "L" : "R") + n : "pear",
+        aligned,
+      ).map((s, i, card) => {
+        if (boxWidth === width) return s;
+        const other = width - boxWidth - 1;
+        const cue =
+          i === Math.floor(card.length / 2)
+            ? clip(`(aligned to ${aligned})`, other)
+            : "";
+        const filler = shade(
+          pad(
+            " ".repeat(Math.floor((other - visibleWidth(cue)) / 2)) + dim(cue),
+            other,
+          ),
+          "alignment",
+        );
+        return rightBox ? filler + dim("│") + s : s + dim("│") + filler;
+      });
   // Reserve space for the editor before scrolling, keeping the anchor visible even at EOF.
   const reserveBox = boxAt <= here && here - boxAt < height;
   const codeHeight = Math.max(1, height - (reserveBox ? box.length : 0));

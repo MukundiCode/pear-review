@@ -141,11 +141,33 @@ for (const cols of [80, 140])
     writeFileSync(join(cwd, "beta.txt"), "b\n");
     const { regions } = await capture(cwd);
     let pending: Socket | undefined, payload: any;
+    const applied: {
+      id: string;
+      request: string;
+      target?: { path: string; start: string };
+    }[][] = [];
     const server = createServer(async (socket) => {
       const msg = await receive(socket);
       if (msg.kind === "ask") {
         pending = socket;
         payload = JSON.parse(msg.prompt.split("\n").at(-1))[0];
+        return;
+      }
+      if (msg.kind === "apply") {
+        const edits = JSON.parse(msg.prompt.split("\n").at(-1));
+        applied.push(edits);
+        socket.end(
+          JSON.stringify({
+            result: JSON.stringify(
+              Object.fromEntries(
+                edits.map(({ id }: { id: string }) => [
+                  id,
+                  "Fixture edit complete",
+                ]),
+              ),
+            ),
+          }) + "\n",
+        );
         return;
       }
       const result = JSON.stringify({
@@ -184,14 +206,17 @@ for (const cols of [80, 140])
         env: {
           ...process.env,
           NO_COLOR: "1",
-          XDG_CONFIG_HOME: join(root,'config'),
+          XDG_CONFIG_HOME: join(root, "config"),
           PEAR_REVIEW_STATE_DIR: join(root, "state"),
         },
       },
     );
     t.after(async () => {
-      const exited=new Promise(resolve=>pane.once('exit',resolve));
-      if(pane.exitCode===null && pane.signalCode===null){pane.kill();await exited;}
+      const exited = new Promise((resolve) => pane.once("exit", resolve));
+      if (pane.exitCode === null && pane.signalCode === null) {
+        pane.kill();
+        await exited;
+      }
       pending?.destroy();
       server.close();
       rmSync(root, { recursive: true, force: true });
@@ -215,7 +240,15 @@ for (const cols of [80, 140])
     };
     const key = (s: string) => pane.stdin.write(s);
     await frame(/2 pears · 0 drafts/);
-    key("?Why?\rExplain.");
+    // Retired review commands must not intercept the next Ask or Apply action.
+    key("ctTAn");
+    await frame(/Edit request · whole pear/);
+    key("Never send\rthis");
+    const localEdit = await frame(/▎ +this/);
+    assert.match(localEdit, /Never send/);
+    key("\x1b");
+    await frame(/j\/k pears/);
+    key("ctT?Why?\rExplain.");
     const composer = await frame(/Explain\./);
     assert.match(composer, /Ask this pear · whole group · read-only/);
     assert.match(composer, /2\. beta/);
@@ -247,14 +280,31 @@ for (const cols of [80, 140])
     await frame(new RegExp(`↕ lines 1–${page} of 27`));
     key("What about <T>?\x13");
     await frame(/Pi is answering · browse/);
-    for (let i = 0; i < 500 && payload.request !== "What about <T>?"; i++) await wait(10);
+    for (let i = 0; i < 500 && payload.request !== "What about <T>?"; i++)
+      await wait(10);
     assert.equal(payload.request, "What about <T>?");
     assert.deepEqual(payload.history, [{ question: "Why?\nExplain.", answer }]);
     pending.end(JSON.stringify({ result: "Done." }) + "\n");
     await frame(/Pi: Done\./);
     key("\x1b");
     await frame(/✦2 answers ready/);
-    key("\r]?");
+    key("\r]ctT?");
     const line = await frame(/✦ ASK · R1 · read-only/);
     assert.doesNotMatch(line, /whole group|Follow-up…/);
+    key("\x1b");
+    await frame(/\[ prev/);
+    key("AnUpdate alpha\rkeep it small\x13");
+    await frame(/Draft saved/);
+    key("A");
+    await frame(/\[x\] alpha.txt: Update alpha/);
+    key(" \r"); // Enter with no selection must not apply anything.
+    await frame(/\[ \] alpha.txt: Update alpha/);
+    assert.equal(applied.length, 0);
+    key(" \r");
+    await frame(/Edit complete/);
+    assert.equal(applied.length, 1);
+    assert.equal(applied[0].length, 1);
+    assert.equal(applied[0][0].request, "Update alpha\nkeep it small");
+    assert.equal(applied[0][0].target?.path, "alpha.txt");
+    assert.equal(applied[0][0].target?.start, "1");
   });

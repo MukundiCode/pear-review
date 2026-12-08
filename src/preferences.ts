@@ -44,12 +44,16 @@ export function preferences(root: string) {
             Object.entries(p.bindings).some(
               ([name, key]) =>
                 !/^alt\+[a-z]$/.test(name) ||
-                !actions.some((a) => a[2] === key),
+                (key !== "t" && !actions.some((a) => a[2] === key)),
             )
           )
             throw Error(
               "Invalid bindings: use alt+a through alt+z mapped to an action shortcut",
             );
+          // An alias for the retired discussion pane must not invalidate other preferences.
+          p.bindings = Object.fromEntries(
+            Object.entries(p.bindings).filter(([, key]) => key !== "t"),
+          );
           continue;
         }
         if (

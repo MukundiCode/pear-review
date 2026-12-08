@@ -63,6 +63,18 @@ test("accepted preferences are private, validated and conflict checked; explicit
   const backup = invalid.reset();
   assert.equal(readFileSync(backup, "utf8"), '{"version":1,"wrap":7}');
   assert.deepEqual(preferences(repo).value, defaults);
+  writeFileSync(
+    store.file,
+    JSON.stringify({
+      version: 1,
+      theme: "nord",
+      bindings: { "alt+r": "t", "alt+p": "P" },
+    }),
+  );
+  const migrated = preferences(repo);
+  assert.equal(migrated.error, "");
+  assert.equal(migrated.value.theme, "nord");
+  assert.deepEqual(migrated.value.bindings, { "alt+p": "P" });
   writeFileSync(store.file, '{"version":1,"bindings":{"?":"q"}}');
   assert.match(preferences(repo).error, /Invalid bindings/);
   process.env.XDG_CONFIG_HOME = repo;

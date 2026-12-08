@@ -33,7 +33,7 @@ export function pearStatuses(
   }
   return rows.map((row) => {
     const notes = threads.get(row.id) ?? [];
-    if (notes.some((n) => n.answer && n.unread)) return "✦";
+    if (notes.some((n) => n.kind === "Question" && n.answer && n.unread)) return "✦";
     if (notes.length && notes.every((n) => done.has(n.thread))) return "✓";
     if (notes.some((n) => n.answer && !done.has(n.thread))) return "◐";
     return "●";

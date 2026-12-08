@@ -190,7 +190,7 @@ test("jump centers the changed line in the available diff rows and keeps nearby 
 test("inline composer stays under the focused row and leaves following code visible", () => {
   const pos = lines.findIndex((l) => l.number === "44");
   const input = {
-    label: "Draft change · session.ts R44",
+    label: "Edit request · session.ts R44",
     text: "line one\nline two",
     caret: 8,
     ask: false,
@@ -211,11 +211,11 @@ test("inline composer stays under the focused row and leaves following code visi
     ).map(plain);
     const cursor = screen.findIndex((s) => s.includes("▶+"));
     assert.ok(cursor >= 0);
-    assert.match(screen[cursor + 1], /╭ Draft change · session\.ts R44/);
-    assert.equal(screen[cursor + 1].indexOf("╭"), side ? 50 : 0);
+    assert.match(screen[cursor + 1], /Edit request · session\.ts R44.*not sent/);
+    assert.equal(screen[cursor + 1].indexOf("▎"), side ? 50 : 0);
     assert.match(screen[cursor + 2], /line one/);
     assert.match(screen[cursor + 3], /line two/);
-    assert.match(screen[cursor + 4], /\^S save/);
+    assert.match(screen[cursor + 2], /\^S save/);
     assert.ok(
       screen.slice(cursor + 5).some((s) => s.includes("checkRedirect")),
     );
