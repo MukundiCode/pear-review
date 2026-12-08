@@ -1,18 +1,15 @@
-#!/usr/bin/env node
-import { emitKeypressEvents, type Key } from "node:readline";
+import type { Key } from "node:readline";
 import {
   sliceByColumn,
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import { PassThrough } from "node:stream";
 import { readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import {
   actions,
   groups,
   Picker,
-  terminalInput,
   themeSelector,
   settingsSelector,
   type Item,
@@ -31,8 +28,8 @@ import { preferences, defaults, type Preferences } from "./preferences.ts";
 import { themes, useTheme, themedRow } from "./themes.ts";
 import { displayOptions, type DiffLine } from "./diff-pane.ts";
 import { branches, capture } from "./git.ts";
-import { request } from "./wire.ts";
-import { PaneReview } from "./pane-review.ts";
+import { NotDispatched, type Agent } from "./agent.ts";
+import { ReviewController } from "./controller.ts";
 import {
   clean,
   clip,
@@ -49,23 +46,22 @@ import {
 import { destination, type Note } from "./state.ts";
 import {
   explanation,
-  pearLabel,
-  pearStatuses,
-  answeredThreads,
-  pearCounts,
+  pearCard,
+  cardViewport,
+  pearActivity,
+  pearStats,
 } from "./pear-layout.ts";
 
-const out = process.stdout,
-  input = process.stdin;
-
-async function run(path: string) {
-  const {
-    cwd,
-    session,
-    version: hostVersion,
-  } = await request(path, { kind: "hello" });
+export async function createScreen(
+  cwd: string,
+  agent: Agent,
+  host: { name: string; version: string; viewInfo?: () => string },
+  render: () => void,
+  onClose: () => void,
+) {
+  let out = { columns: 80, rows: 24 };
   const load = async (base: string) =>
-    new PaneReview(await capture(cwd, base), session, (m) => request(path, m));
+    new ReviewController(await capture(cwd, base), agent);
   let r = await load(""),
     idx = 0,
     pos = 0,
@@ -84,8 +80,7 @@ async function run(path: string) {
     groupFilter = "",
     search = "",
     editorId = "",
-    connected = true,
-    operation = "ready";
+    closeFailed = false;
   let hits: { x: number; y: number; end: number; click: () => void }[] = [];
   let saveTimer: NodeJS.Timeout | undefined;
   const hit = (x: number, y: number, len: number, click: () => void) =>
@@ -98,7 +93,9 @@ async function run(path: string) {
     prefs.error ||
     (availableTheme() !== prefs.value.theme
       ? `Unavailable theme: ${prefs.value.theme}; using Inherit`
-      : "");
+      : r.data.batches.at(-1)?.status === "interrupted"
+        ? `Last request interrupted · inspect the transcript before retrying: ${r.data.batches.at(-1)?.problem ?? "no settled result"}`
+        : "");
   let sidebar = prefs.value.sidebar,
     side = prefs.value.layout === "split",
     continuation = 0,
@@ -274,28 +271,25 @@ async function run(path: string) {
     items: string[],
     height: number,
     sel: number,
-    invertWholeRow = true,
   ) => {
     const start = Math.max(0, sel - height + 1);
     return items
       .slice(start, start + height)
       .map((x, i) =>
         i + start === sel
-          ? invertWholeRow
-            ? inv("› " + x)
-            : inv("› ") + x
+          ? inv("› " + x)
           : "  " + x,
       );
   };
-  function render() {
-    if (ended) return;
+  function frame(columns: number, rows: number, hostLine = (s: string) => s) {
+    out = { columns, rows };
     hits = [];
     useTheme(preview || availableTheme());
     displayOptions(prefs.value.wrap, prefs.value.numbers);
     const w = Math.max(1, out.columns || 80),
       h = Math.max(1, (out.rows || 24) - 4),
       split =
-        wide() && sidebar && !file ? Math.min(34, Math.floor(w * 0.3)) : 0;
+        wide() && sidebar && !file ? Math.min(60, Math.floor(w * 0.38)) : 0;
     const wrap = (s: string, width = w) => wrapTextWithAnsi(clean(s), width);
     let body: string[] = [],
       help = "",
@@ -304,7 +298,7 @@ async function run(path: string) {
     const groupInput = mode === "input" && !detail && ask;
     const groupEdit = mode === "input" && !detail && !ask;
     if (mode === "drafts") {
-      title = "APPLY · select requests for Pi";
+      title = `APPLY · select requests for ${host.name}`;
       body = list(
         drafts().map(
           (n) =>
@@ -331,33 +325,32 @@ async function run(path: string) {
       const p = row(),
         ls = lines();
       pos = clamp(pos, ls.length);
-      const statuses = pearStatuses(r.rows, r.data.comments, r.data.resolved);
-      const answered = answeredThreads(r.rows, r.data.comments);
-      const names = r.rows.map((s, i) =>
-        pearLabel(
-          s.title,
-          i,
-          pendingGroup === groupThread(s) ? "◐" : statuses[i],
-          (split || w) - 2,
-          pearCounts(s.primary, r.snap.regions),
-          answered[i],
-          i === idx,
-        ),
-      );
+      const activity = pearActivity(r.rows, r.data.comments, r.data.resolved);
       const group = !detail && !file && !groupEdit ? groupCard() : undefined;
       // When a side-by-side list won't fit, keep a small navigable list above the card.
       const listRows =
-        (group || groupEdit) && !split && sidebar
-          ? Math.min(r.rows.length, 3, Math.max(1, h - 10))
-          : 0;
+        (group || groupEdit) && !split && sidebar ? Math.min(3, h) : 0;
       const rightHeight = h - listRows;
       const allowed = filteredPears();
-      const left = list(
-        allowed.map((i) => names[i]),
-        listRows || h,
-        allowed.indexOf(idx),
-        false,
-      );
+      const left = !ready
+        ? [clip("◌ Grouping changes…", split || w)]
+        : cardViewport(allowed, idx, split || w, listRows || h, (i) => {
+            const section = r.rows[i];
+            return pearCard(
+              {
+                ...pearStats(section.primary, r.snap.regions),
+                ...activity[i],
+                status:
+                  pendingGroup === groupThread(section)
+                    ? "◐"
+                    : activity[i].status,
+                title: section.title,
+                index: i,
+                selected: i === idx,
+              },
+              split || w,
+            );
+          });
       const width = w - (split ? split + 3 : 0);
       paneWidth = width;
       if (file) {
@@ -424,10 +417,10 @@ async function run(path: string) {
       const messages = turns.flatMap((n) => [
         "You: " + n.text,
         n.answer
-          ? "Pi: " + n.answer
+          ? `${host.name}: ` + n.answer
           : n.id === chatPending
-            ? "Pi: Thinking…"
-            : "Pi: " + (chatError || "No answer received."),
+            ? `${host.name}: Thinking…`
+            : `${host.name}: ` + (chatError || "No answer received."),
       ]);
       const seen: Note[] = [];
       if (groupEdit) {
@@ -450,7 +443,7 @@ async function run(path: string) {
         const latest = turns.at(-1);
         const pending = pendingGroup === groupThread();
         const status = pending
-          ? "◐ Pi is answering…"
+          ? `◐ ${host.name} is answering…`
           : latest && !latest.answer
             ? "No answer received"
             : count
@@ -481,10 +474,10 @@ async function run(path: string) {
                 ? {
                     messages: turns.flatMap((n) => [
                       "You: " + n.text,
-                      "Pi: " +
+                      `${host.name}: ` +
                         (n.answer ||
                           (pending && n === latest
-                            ? "◐ Pi is answering…"
+                            ? `◐ ${host.name} is answering…`
                             : (n === latest && group.error) ||
                               "No answer received.")),
                     ]),
@@ -563,6 +556,7 @@ async function run(path: string) {
                 caret: parked?.caret ?? caret,
                 ask: !!parked || ask,
                 folded: parked?.folded ?? (ask && chatFolded),
+                responder: host.name,
                 answered: turns.some((n) => !!n.answer),
                 chat: turns.length
                   ? {
@@ -614,7 +608,7 @@ async function run(path: string) {
           ? "< > scroll explanation   z collapse   j/k navigate"
           : detail
             ? "z explanation  j/k lines  v range  f file  ? ask  A edits  Esc back"
-            : "j/k pears  Enter diff  ? ask  A edits  b base  r refresh  q quit");
+            : `j/k pears  Enter diff  ? ask  A edits  b base  r refresh  q return to ${host.name}`);
       if (group)
         help = group.folded
           ? "j/k pears   z expand thread   ? reply   Enter diff"
@@ -631,16 +625,8 @@ async function run(path: string) {
         "Enter newline   Ctrl+S send   < > scroll with empty input   z fold   Esc back to list";
     const status = clean(
       [
-        connected
-          ? operation === "busy"
-            ? "Pi busy"
-            : "Pi connected"
-          : "Pi disconnected",
-        (busy &&
-          busy +
-            (operation === "queued" || operation === "dispatched"
-              ? " · " + operation
-              : "")) ||
+        `${host.name} ${agent.status() === "ready" || agent.status() === "completed" ? "connected" : agent.status()}`,
+        busy ||
           notice ||
           (mode === "input"
             ? "Waiting for input"
@@ -694,27 +680,27 @@ async function run(path: string) {
       });
       help = "↑/↓ navigate   Enter accept   Esc cancel";
     }
-    out.write(
-      "\x1b[H" +
-        [
-          clip(
-            tabs.map((t) => (overlay?.title === t ? inv(t) : t)).join(" · ") +
-              "   [F10]",
-            w,
-          ),
-          inv(clip(title, w)),
-          ...Array.from({ length: h }, (_, i) => clip(body[i] || "", w)),
-          clip(status, w),
-          clip(help, w),
-        ]
-          .slice(0, Math.max(1, out.rows || 24))
-          .map(themedRow)
-          .join("\r\n"),
-    );
+    return [
+      clip(
+        tabs.map((t) => (overlay?.title === t ? inv(t) : t)).join(" · ") +
+          "   [F10]",
+        w,
+      ),
+      inv(clip(title, w)),
+      ...Array.from({ length: h }, (_, i) => clip(body[i] || "", w)),
+      clip(status, w),
+      clip(help, w),
+    ]
+      .slice(0, Math.max(1, out.rows || 24))
+      .map((line) =>
+        (preview || availableTheme()) === "inherit"
+          ? hostLine(line)
+          : themedRow(line + " ".repeat(Math.max(0, w - visibleWidth(line)))),
+      );
   }
   async function task(label: string, fn: () => Promise<void>) {
     if (busy) {
-      notice = "Wait for the current Pi request.";
+      notice = `Wait for the current ${host.name} request.`;
       return;
     }
     busy = label;
@@ -723,8 +709,6 @@ async function run(path: string) {
       await fn();
     } catch (e) {
       notice = "Failed: " + String(e);
-      if (/disconnected|ECONNREFUSED|ENOENT.*sock/i.test(notice))
-        connected = false;
     } finally {
       busy = "";
       render();
@@ -1107,8 +1091,9 @@ async function run(path: string) {
       (key === "A" ||
         (key === "?" && (detail || !(pendingGroup || chatPending))))
     )
-      return "Wait for Pi";
-    if ((key === "?" || key === "A") && !connected) return "Pi disconnected";
+      return `Wait for ${host.name}`;
+    if ((key === "?" || key === "A") && agent.status() === "disconnected")
+      return `${host.name} disconnected`;
     if (
       mode === "input" &&
       ![
@@ -1381,7 +1366,8 @@ async function run(path: string) {
       picker(
         "About / Diagnostics",
         [
-          `Pear ${JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version} · Pi ${hostVersion || "(version unavailable)"}`,
+          `Pear ${JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version} · ${host.name} ${host.version || "(version unavailable)"}`,
+          ...(host.viewInfo ? [host.viewInfo()] : []),
           r.snap.comparison,
           "Config: " + prefs.file,
           "State: " + r.store.file,
@@ -1391,7 +1377,7 @@ async function run(path: string) {
           )
           .map((label) => ({ label, run: () => {} })),
       );
-    else if (key === "I") void connection(true);
+    else if (key === "I") notice = `Live conversation · ${agent.status()}`;
     else if (key === "q") close();
     else {
       if (!["review", "input"].includes(mode)) mode = "review";
@@ -1437,25 +1423,6 @@ async function run(path: string) {
     if (next) reveal(next.pear, next.line);
     else notice = "No matches in this view";
   }
-  let probing = false;
-  async function connection(report = false) {
-    if (probing) return;
-    probing = true;
-    const old = connected + operation;
-    try {
-      const hello = await request(path, { kind: "hello" });
-      connected = true;
-      operation = hello.operation || "ready";
-      if (report) notice = "Pi connected · " + operation;
-    } catch {
-      connected = false;
-      operation = "disconnected";
-      if (report) notice = "Pi disconnected; requests are not replayed";
-    } finally {
-      probing = false;
-      if (report || old !== connected + operation) render();
-    }
-  }
   let refreshing = false;
   async function refreshAtCursor() {
     park();
@@ -1495,7 +1462,6 @@ async function run(path: string) {
     explanationOffset = 0;
     mode = "review";
   }
-  let closeFailed = false;
   function close() {
     if (ended) return;
     try {
@@ -1508,30 +1474,10 @@ async function run(path: string) {
         return;
       }
     }
-    ended = true;
-    input.setRawMode(false);
-    out.write("\x1b[0m\x1b[?25h\x1b[?1049l");
-    out.write(
-      "\x1b[?1000l\x1b[?1006l" +
-        (busy.includes("applying")
-          ? "Authorized Apply may continue in Pi. Check the transcript.\n"
-          : ""),
-    );
-    process.exit(0);
+    closeFailed = false;
+    clearTimeout(saveTimer);
+    onClose();
   }
-  input.setRawMode(true);
-  input.resume();
-  out.write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h");
-  process.once("SIGTERM", close);
-  process.once("SIGHUP", close);
-  process.once("SIGINT", close);
-  process.on("exit", () => {
-    if (!ended) {
-      input.setRawMode(false);
-      out.write("\x1b[?1000l\x1b[?1006l\x1b[0m\x1b[?25h\x1b[?1049l");
-    }
-  });
-  out.on("resize", render);
   function handle(ch: string, key: Key, fromAction = false) {
     try {
       if (key.ctrl && key.name === "c") return close();
@@ -1641,7 +1587,31 @@ async function run(path: string) {
         else if (ask && detail && pageStep)
           chatOffset = Math.max(0, chatOffset - pageStep * 3);
         else if (key.ctrl && key.name === "s" && entry.trim() && composing) {
-          if (busy) return; // Keep the follow-up text while the current turn is in flight.
+          if (busy || (ask && agent.status() === "busy")) {
+            notice = `${host.name} is busy; your text is preserved.`;
+            return;
+          }
+          const restoreRefused = (error: unknown) => {
+            if (
+              !(error instanceof NotDispatched) ||
+              !original ||
+              !oldId ||
+              ended
+            )
+              return;
+            const current = activeEditor();
+            if (current && editorKey(current) === oldId && !entry) {
+              entry = original.text;
+              caret = original.caret;
+            }
+            if (!view.data.editors[oldId]?.text)
+              view.data.editors[oldId] = original;
+            if (group && !group.text) {
+              group.text = original.text;
+              group.caret = original.caret;
+            }
+            schedule();
+          };
           const inlineAsk = ask && detail;
           const n = r.add(
             composing,
@@ -1656,16 +1626,20 @@ async function run(path: string) {
             group.offset = -1;
             group.text = group.error = notice = "";
             group.caret = 0;
-            void task("Pi is answering · browse while waiting", async () => {
-              try {
-                await r.submit([n], false);
-                notice = "Answer complete";
-              } catch (e) {
-                group.error = notice = String(e);
-              } finally {
-                pendingGroup = "";
-              }
-            });
+            void task(
+              `${host.name} is answering · browse while waiting`,
+              async () => {
+                try {
+                  await r.submit([n], false);
+                  notice = "Answer complete";
+                } catch (e) {
+                  restoreRefused(e);
+                  group.error = notice = String(e);
+                } finally {
+                  pendingGroup = "";
+                }
+              },
+            );
           } else if (inlineAsk) {
             chatThread = n.thread;
             chatPending = n.id;
@@ -1674,11 +1648,12 @@ async function run(path: string) {
             entry = "";
             caret = 0;
             notice = "";
-            void task("Pi is answering…", async () => {
+            void task(`${host.name} is answering…`, async () => {
               try {
                 await r.submit([n], false);
                 notice = "Answer complete";
               } catch (e) {
+                restoreRefused(e);
                 chatError = notice = "Failed: " + String(e);
               } finally {
                 chatPending = "";
@@ -1743,7 +1718,7 @@ async function run(path: string) {
         } else if (enter && ds.some((n) => chosen.has(n.id))) {
           mode = "review";
           void task(
-            "Pi is applying requests · browse while waiting",
+            `${host.name} is applying requests · browse while waiting`,
             async () => {
               const send = ds.filter((n) => chosen.has(n.id));
               await r.submit(send, true);
@@ -1933,7 +1908,7 @@ async function run(path: string) {
         menu = 0;
         chosen = new Set(drafts().map((n) => n.id));
       } else if (ch === "r" && !busy)
-        void task("Grouping changes with Pi…", async () => {
+        void task(`Grouping changes with ${host.name}…`, async () => {
           await refreshAtCursor();
           notice = "Refreshed";
         });
@@ -1950,42 +1925,51 @@ async function run(path: string) {
       render();
     }
   }
-  const keyStream = new PassThrough();
-  emitKeypressEvents(keyStream);
-  keyStream.on("keypress", handle);
-  input.setEncoding("utf8");
-  input.on(
-    "data",
-    terminalInput(
-      (s) => keyStream.write(s),
-      (x, y) => {
-        try {
-          const item = hits.findLast((i) => i.y === y && x >= i.x && x < i.end);
-          item?.click();
-        } catch (e) {
-          notice = String(e);
-        } finally {
-          schedule();
-          render();
-        }
-      },
-    ),
-  );
-  await task("Grouping changes with your Pi session…", async () => {
-    await r.refresh();
-    restoreView();
+  if (agent.status() === "disconnected")
+    throw Error("Conversation closed during capture");
+  const unsubscribe = agent.subscribe(render);
+  void task(`Grouping changes with your ${host.name} session…`, async () => {
+    try {
+      await r.refresh(r.snap);
+    } finally {
+      restoreView();
+      ready = true;
+    }
   });
-  ready = true;
-  setInterval(() => void connection(), 4000).unref();
+  return {
+    frame,
+    handle,
+    close,
+    paste(text: string) {
+      if (mode !== "input" || overlay) return;
+      const safe = text
+        .split("\n")
+        .map(clean)
+        .join("\n")
+        .slice(0, 6000 - entry.length);
+      entry = entry.slice(0, caret) + safe + entry.slice(caret);
+      caret += safe.length;
+      schedule();
+      render();
+    },
+    click(x: number, y: number) {
+      const item = hits.findLast((i) => i.y === y && x >= i.x && x < i.end);
+      if (!item) return false;
+      try {
+        item.click();
+      } catch (e) {
+        notice = String(e);
+      }
+      schedule();
+      render();
+      return true;
+    },
+    dispose() {
+      if (ended) return;
+      ended = true;
+      clearTimeout(saveTimer);
+      unsubscribe();
+      persist();
+    },
+  };
 }
-const path = process.argv[2] === "--connect" && process.argv[3];
-if (!path || !input.isTTY || !out.isTTY) {
-  console.log(
-    "Launch /pear in Pi, then use the attach command in an interactive pane.",
-  );
-  process.exitCode = path ? 1 : 0;
-} else
-  run(path).catch((e) => {
-    console.error(clean(String(e)));
-    process.exitCode = 1;
-  });

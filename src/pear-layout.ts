@@ -1,6 +1,10 @@
-import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { clean, clip, ink, changeCounts, inv } from "./diff-pane.ts";
-import { colors } from './themes.ts';
+import {
+  truncateToWidth,
+  visibleWidth,
+  wrapTextWithAnsi,
+} from "@earendil-works/pi-tui";
+import { clean, ink, changeCounts, dim } from "./diff-pane.ts";
+import { colors } from "./themes.ts";
 import { destination, type Note } from "./state.ts";
 import type { Region } from "./git.ts";
 import type { Section } from "./analysis.ts";
@@ -18,86 +22,154 @@ export function explanation(text: string, width: number, expanded: boolean) {
   return [lines[0], lines[1], [...words, marker].join(" ")];
 }
 
-export function pearStatuses(
+export function pearActivity(
   rows: Section[],
   comments: Note[],
   resolved: string[],
 ) {
-  const threads = new Map<string, Note[]>(),
+  const byPear = new Map<string, Note[]>(),
     done = new Set(resolved);
   for (const n of comments) {
-    const key = destination(n, rows);
-    if (!key) continue;
-    if (!threads.has(key)) threads.set(key, []);
-    threads.get(key)!.push(n);
+    const id = destination(n, rows);
+    if (!id) continue;
+    if (!byPear.has(id)) byPear.set(id, []);
+    byPear.get(id)!.push(n);
   }
-  return rows.map((row) => {
-    const notes = threads.get(row.id) ?? [];
-    if (notes.some((n) => n.kind === "Question" && n.answer && n.unread)) return "✦";
-    if (notes.length && notes.every((n) => done.has(n.thread))) return "✓";
-    if (notes.some((n) => n.answer && !done.has(n.thread))) return "◐";
-    return "●";
+  return rows.map(({ id }) => {
+    const notes = byPear.get(id) ?? [];
+    return {
+      status:
+        notes.length && notes.every((n) => done.has(n.thread))
+          ? "✓"
+          : notes.some((n) => n.answer && !done.has(n.thread))
+            ? "◐"
+            : "●",
+      answered: new Set(
+        notes
+          .filter((n) => n.kind === "Question" && n.answer)
+          .map((n) => n.thread),
+      ).size,
+      drafts: notes.filter((n) => n.kind === "Edit request" && !n.batch).length,
+    };
   });
 }
 
-export function answeredThreads(rows: Section[], comments: Note[]) {
-  const groups = new Map<string, Set<string>>();
-  for (const n of comments) {
-    if (n.kind !== "Question" || !n.answer) continue;
-    const id = destination(n, rows);
-    if (!id) continue;
-    if (!groups.has(id)) groups.set(id, new Set());
-    groups.get(id)!.add(n.thread);
-  }
-  return rows.map((row) => groups.get(row.id)?.size ?? 0);
-}
-
-const countCache = new WeakMap<Region[], Map<string, [number, number]>>();
-export function pearCounts(ids: string[], regions: Region[]): [number, number] {
-  let map = countCache.get(regions);
+const regionCache = new WeakMap<
+  Region[],
+  Map<string, { path: string; add: number; del: number }>
+>();
+export function pearStats(ids: string[], regions: Region[]) {
+  let map = regionCache.get(regions);
   if (!map) {
     map = new Map();
     for (const r of regions) {
-      if (!r.context && !r.unsupported && /@@$/.test(r.label))
-        map.set(r.id, [
-          r.patch.match(/^\+/gm)?.length ?? 0,
-          r.patch.match(/^-/gm)?.length ?? 0,
-        ]);
+      const patch =
+        !r.context && !r.unsupported && /@@$/.test(r.label) ? r.patch : "";
+      map.set(r.id, {
+        path: r.path,
+        add: patch.match(/^\+/gm)?.length ?? 0,
+        del: patch.match(/^-/gm)?.length ?? 0,
+      });
     }
-    countCache.set(regions, map);
+    regionCache.set(regions, map);
   }
+  const paths = new Set<string>();
   let add = 0,
     del = 0;
   for (const id of ids) {
-    const count = map.get(id);
-    if (count) {
-      add += count[0];
-      del += count[1];
-    }
+    const region = map.get(id);
+    if (!region) continue;
+    paths.add(region.path);
+    add += region.add;
+    del += region.del;
   }
-  return [add, del];
+  return { files: [...paths], add, del };
 }
-const monoBadge = (n: number) =>
-  process.env.NO_COLOR !== undefined ? `✦${n}` : `\x1b[${colors ? '38;2;'+colors.status : '38;5;81'}m✦${n}\x1b[39m`;
-// Caller reserves two cells for the list cursor. The status cannot be clipped by a long title.
-export function pearLabel(
-  title: string,
-  index: number,
-  status: string,
+
+type Card = ReturnType<typeof pearStats> &
+  ReturnType<typeof pearActivity>[number] & {
+    title: string;
+    index: number;
+    selected: boolean;
+  };
+const fg = (text: string, code: string) =>
+  process.env.NO_COLOR === undefined ? `\x1b[${code}m${text}\x1b[39m` : text;
+
+export function pearCard(card: Card, width: number) {
+  const { title, index, selected, files, add, del, answered, drafts, status } =
+    card;
+  const inner = Math.max(0, width - 2); // bar and gutter
+  function aligned(left: string, right = "") {
+    const tail = truncateToWidth(right, inner, "…");
+    const room = inner - visibleWidth(tail);
+    const gap = tail && room > 0 ? " " : "";
+    return truncateToWidth(left, room - gap.length, "…", true) + gap + tail;
+  }
+  const meta =
+    dim(`${files.length} file${files.length === 1 ? "" : "s"} · `) +
+    changeCounts(add, del);
+  const cyan = colors ? `38;2;${colors.status}` : "38;5;81";
+  const answers = answered ? `✦${answered}` : "";
+  const draft = drafts
+    ? fg(`${drafts} draft${drafts === 1 ? "" : "s"}`, "38;5;215")
+    : "";
+  let badge =
+    [
+      answers &&
+        fg(
+          answers + (drafts ? "" : answered === 1 ? " answer" : " answers"),
+          cyan,
+        ),
+      draft,
+    ]
+      .filter(Boolean)
+      .join(" · ") || dim("open");
+  if (answered && visibleWidth(meta + " " + badge) > inner)
+    badge = [fg(answers, cyan), draft].filter(Boolean).join(" ");
+  const rows = [
+    aligned(`${selected ? "> " : ""}${index + 1}. ${clean(title)}`, status),
+    aligned(meta, badge),
+  ];
+  if (selected) {
+    const preview = files
+      .slice(0, 2)
+      .map((path) => clean(path.split("/").at(-1)!));
+    if (files.length > 2) preview.push(`+${files.length - 2}`);
+    rows.push(dim(aligned("▸ " + preview.join(", "))));
+  }
+  return rows.map((row) => {
+    const line = ink("┃", index) + (width > 1 ? " " : "") + row;
+    if (!selected || process.env.NO_COLOR !== undefined) return line;
+    const bg = `\x1b[48;2;${colors?.card ?? "35;40;52"}m`;
+    // Inherit may be a light terminal: pair the fallback dark fill with light text.
+    const text = `\x1b[38;2;${colors?.text ?? "225;230;238"}m`;
+    return (
+      bg +
+      text +
+      line
+        .replaceAll("\x1b[39m", text)
+        .replaceAll("\x1b[0m", "\x1b[0m" + bg + text) +
+      "\x1b[39m\x1b[49m"
+    );
+  });
+}
+
+// Each preceding card consumes two lines plus its divider. Leave three lines for selection.
+export function cardViewport(
+  indices: number[],
+  selected: number,
   width: number,
-  counts?: [number, number],
-  answered = 0,
-  selected = false,
+  height: number,
+  render: (index: number) => string[],
 ) {
-  const badge = answered ? `${monoBadge(answered)} ` : "";
-  const tail = (counts ? changeCounts(...counts) + " " : "") + badge + status;
-  const label = clip(
-    `${ink("┃", index)} ${index + 1}. ${clean(title)}`,
-    width - visibleWidth(tail) - 1,
+  const first = Math.max(
+    0,
+    indices.indexOf(selected) - Math.max(0, Math.floor((height - 3) / 3)),
   );
-  return (
-    (selected ? inv(label) : label) +
-    " ".repeat(Math.max(1, width - visibleWidth(label) - visibleWidth(tail))) +
-    tail
-  );
+  const lines: string[] = [];
+  for (let i = first; i < indices.length && lines.length < height; i++) {
+    if (i !== first) lines.push(dim("─".repeat(width)));
+    lines.push(...render(indices[i]));
+  }
+  return lines.slice(0, height);
 }

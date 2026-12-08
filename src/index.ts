@@ -4,14 +4,14 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { branches, capture } from "./git.ts";
-import { ReviewSession } from "./review.ts";
-import { batchPrompt, answer, freeze } from "./state.ts";
+import { batchPrompt, ReviewSession } from "./review.ts";
+import { answer, freeze } from "./state.ts";
 import { screen, choose, compose, threads, pager, type Cursor } from "./ui.ts";
 
-import { connector } from './connector.ts';
+import { registerPear } from './integrations/pi/view.ts';
 
 export default function (pi: ExtensionAPI) {
-  connector(pi);
+  registerPear(pi);
   const reviews = new Map<string, ReviewSession>();
   let viewing = false;
   let pending:

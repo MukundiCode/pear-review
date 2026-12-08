@@ -9,166 +9,100 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync, spawn } from "node:child_process";
-import { createServer, type Socket } from "node:net";
+import { execFileSync } from "node:child_process";
 import { stripVTControlCharacters } from "node:util";
 import { setTimeout as wait } from "node:timers/promises";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { connector } from "../src/connector.ts";
-import { receive, request } from "../src/wire.ts";
-import { PaneReview } from "../src/pane-review.ts";
-import { diffLines } from "../src/diff-pane.ts";
-import { capture } from "../src/git.ts";
+import { fakeAgent } from "./fake-agent.ts";
+import { createScreen } from "../src/screen.ts";
+import { NotDispatched, type Target } from "../src/agent.ts";
+import { ReviewController } from "../src/controller.ts";
 
-test("a private pane connection uses the launching session for grouping, scoped questions and selected edits", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "pear-test-")),
+test("committed Apply checks both snapshots, retains refused drafts, never replays uncertain edits", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "pear-pinned-")),
     cwd = join(root, "work");
   mkdirSync(cwd);
-  const env = process.env.PEAR_REVIEW_STATE_DIR,
-    tmux = process.env.TMUX;
-  delete process.env.TMUX;
+  const prev = process.env.PEAR_REVIEW_STATE_DIR;
   process.env.PEAR_REVIEW_STATE_DIR = join(root, "state");
-  const hooks = new Map(),
-    tools = new Map();
-  let launch: any,
-    path = "",
-    calls = 0,
-    idle = true;
   t.after(() => {
-    hooks.get("session_shutdown")?.();
+    if (prev === undefined) delete process.env.PEAR_REVIEW_STATE_DIR;
+    else process.env.PEAR_REVIEW_STATE_DIR = prev;
     rmSync(root, { recursive: true, force: true });
-    if (env) process.env.PEAR_REVIEW_STATE_DIR = env;
-    else delete process.env.PEAR_REVIEW_STATE_DIR;
-    if (tmux) process.env.TMUX = tmux;
   });
-  execFileSync("git", ["init", "-q"], { cwd });
-  writeFileSync(join(cwd, "price"), "2\n");
-  const s = await capture(cwd),
-    g = s.regions[0];
-  const a = {
-    summary: "Price update",
-    sections: [
-      {
-        title: "Set price",
-        before: "Absent",
-        after: "Two",
-        rationale: "Fixture",
-        tests: "None",
-        question: "",
-        primary: [g.id],
-        related: [],
-        links: [],
-      },
-    ],
-  };
-  connector({
-    registerCommand: (_: string, c: any) => (launch = c.handler),
-    registerTool: (tool: any) => tools.set(tool.name, tool),
-    on: (e: string, f: any) => hooks.set(e, f),
-    sendMessage: async (m: any) => {
-      calls++;
-      hooks.get("message_start")({ message: { ...m, role: "custom" } });
-      const edit = m.content.includes("Pear Review apply");
-      const blocked = hooks.get("tool_call")({ toolName: "edit" });
-      assert.equal(!!blocked, !edit);
-      let result = "It is two.";
-      if (m.content.includes("Pear Review group")) result = JSON.stringify(a);
-      if (m.content.includes('"request":"Why?"'))
-        assert.ok(
-          m.content.includes(
-            '"history":[{"question":"What value?","answer":"It is two."}]',
-          ),
-        );
-      if (edit) {
-        const ns = JSON.parse(m.content.split("\n").at(-1));
-        assert.equal(ns.length, 1);
-        assert.equal(ns[0].target.path, "price");
-        writeFileSync(join(cwd, "price"), "3\n");
-        result = JSON.stringify({ [ns[0].id]: "Changed to three." });
-      }
-      await tools.get("pear_result").execute("", { id: m.details.id, result });
-      hooks.get("agent_settled")({ aborted: false });
-    },
-  } as unknown as ExtensionAPI);
-  await launch("", {
-    cwd,
-    isIdle: () => idle,
-    sessionManager: { getSessionId: () => "session-one" },
-    ui: { notify: (m: string) => (path = m.match(/'([^']+\/pi.sock)'/)![1]) },
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      ["-c", "user.email=test@example.org", "-c", "user.name=Tester", ...args],
+      { cwd },
+    );
+  git("init", "-qb", "main");
+  const path = join(cwd, "price");
+  writeFileSync(path, "1");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  git("switch", "-qc", "topic");
+  writeFileSync(path, "2");
+  git("commit", "-qam", "change");
+  const snap = await capture(cwd, "refs/heads/main");
+  let applies = 0,
+    groups = 0;
+  const agent = fakeAgent(async (req) => {
+    if (req.kind === "group") {
+      groups++;
+      return JSON.stringify({ summary: "fixture", sections: [] });
+    }
+    if (req.kind !== "apply") throw Error();
+    applies++;
+    if ((await capture(cwd)).revision !== req.workRevision)
+      throw new NotDispatched("working files changed");
+    writeFileSync(path, "3");
+    throw Error("uncertain");
   });
-  assert.equal((await request(path, { kind: "hello" })).session, "session-one");
-  const r = new PaneReview(s, "session-one", (m) => request(path, m));
+  const r = new ReviewController(snap, agent);
+  await r.refresh(snap);
+  const n = r.add(r.rows[0], "Change to three", true);
+  writeFileSync(path, "unexpected");
+  await assert.rejects(r.submit([n], true), NotDispatched);
+  assert.equal(n.batch, undefined);
   await r.refresh();
-  await r.refresh();
-  assert.equal(calls, 1);
-  const row = r.rows[0],
-    l = diffLines([g], r.rows).at(-1)!;
-  assert.equal(l.number, "1");
-  assert.equal(l.owner, 0);
-  const keep = r.add(row, "Other change", true),
-    n = r.add(row, "What value?", false);
-  await r.submit([n], false);
-  assert.equal(n.answer, "It is two.");
-  assert.equal(keep.batch, undefined);
-  const follow = r.add(row, "Why?", false, undefined, n.thread);
-  await r.submit([follow], false);
-  assert.equal(follow.thread, n.thread);
-  assert.equal(follow.answer, "It is two.");
-  const change = r.add(row, "Set to three", true, {
-    path: g.path,
-    region: g.id,
-    start: "1",
-    end: "1",
-    excerpt: l.text,
-  });
-  await r.submit([change], true);
-  assert.equal(change.answer, "Changed to three.");
-  assert.equal(readFileSync(join(cwd, "price"), "utf8"), "3\n");
-  await assert.rejects(r.submit([keep], true), /Stale/);
-  idle = false;
-  await assert.rejects(request(path, { kind: "ask", prompt: "?" }), /busy/);
-  assert.equal(calls, 4);
+  await assert.rejects(r.submit([n], true), /uncertain/);
+  assert.equal(r.data.batches.at(-1)?.status, "interrupted");
+  assert.equal(readFileSync(path, "utf8"), "3");
+  const restored = new ReviewController(await capture(cwd, snap.base), agent);
+  await restored.refresh();
+  assert.equal(restored.snap.revision, snap.revision);
+  await assert.rejects(
+    restored.submit(restored.data.comments, true),
+    /Invalid/,
+  );
+  assert.equal(applies, 2);
+  assert.equal(groups, 1);
 });
-
+import { capture } from "../src/git.ts";
 for (const cols of [80, 140])
   test(`whole-pear Ask stays in place and returns focus to the list (${cols} columns)`, async (t) => {
     const root = mkdtempSync(join(tmpdir(), "pear-ask-"));
-    const cwd = join(root, "work"),
-      sock = join(root, "pi.sock");
+    const cwd = join(root, "work");
     mkdirSync(cwd);
     execFileSync("git", ["init", "-q"], { cwd });
     writeFileSync(join(cwd, "alpha.txt"), "a\n");
     writeFileSync(join(cwd, "beta.txt"), "b\n");
     const { regions } = await capture(cwd);
-    let pending: Socket | undefined, payload: any;
-    const applied: {
-      id: string;
-      request: string;
-      target?: { path: string; start: string };
-    }[][] = [];
-    const server = createServer(async (socket) => {
-      const msg = await receive(socket);
+    let pending: ((s: string) => void) | undefined, payload!: Target;
+    const applied: Target[][] = [];
+    const agent = fakeAgent((msg) => {
       if (msg.kind === "ask") {
-        pending = socket;
-        payload = JSON.parse(msg.prompt.split("\n").at(-1))[0];
-        return;
+        payload = msg.question;
+        return new Promise<string>((ok) => {
+          pending = ok;
+        });
       }
       if (msg.kind === "apply") {
-        const edits = JSON.parse(msg.prompt.split("\n").at(-1));
-        applied.push(edits);
-        socket.end(
-          JSON.stringify({
-            result: JSON.stringify(
-              Object.fromEntries(
-                edits.map(({ id }: { id: string }) => [
-                  id,
-                  "Fixture edit complete",
-                ]),
-              ),
-            ),
-          }) + "\n",
+        applied.push(msg.edits);
+        return JSON.stringify(
+          Object.fromEntries(
+            msg.edits.map((n) => [n.id, "Fixture edit complete"]),
+          ),
         );
-        return;
       }
       const result = JSON.stringify({
         summary: "Two pears",
@@ -184,61 +118,60 @@ for (const cols of [80, 140])
           question: "",
         })),
       });
-      socket.end(
-        JSON.stringify(
-          msg.kind === "hello" ? { cwd, session: "fixture" } : { result },
-        ) + "\n",
-      );
+      return result;
     });
-    await new Promise<void>((resolve) => server.listen(sock, resolve));
-    // Exercise the real keypress handler and renderer without a model or a platform-specific PTY.
-    const tty = `Object.assign(process.stdin,{isTTY:true,setRawMode(){}});Object.assign(process.stdout,{isTTY:true,columns:${cols},rows:20});`;
-    const pane = spawn(
-      process.execPath,
-      [
-        "--import",
-        "data:text/javascript," + encodeURIComponent(tty),
-        "src/pane.ts",
-        "--connect",
-        sock,
-      ],
-      {
-        env: {
-          ...process.env,
-          NO_COLOR: "1",
-          XDG_CONFIG_HOME: join(root, "config"),
-          PEAR_REVIEW_STATE_DIR: join(root, "state"),
-        },
-      },
+    const prev = { ...process.env };
+    process.env.XDG_CONFIG_HOME = join(root, "config");
+    process.env.PEAR_REVIEW_STATE_DIR = join(root, "state");
+    process.env.NO_COLOR = "1";
+    let screen: Awaited<ReturnType<typeof createScreen>> | undefined,
+      raw = "";
+    const paint = () => {
+      if (screen)
+        raw = stripVTControlCharacters(screen.frame(cols, 20).join("\n"));
+    };
+    screen = await createScreen(
+      cwd,
+      agent,
+      { name: "Pi", version: "fixture" },
+      paint,
+      () => {},
     );
-    t.after(async () => {
-      const exited = new Promise((resolve) => pane.once("exit", resolve));
-      if (pane.exitCode === null && pane.signalCode === null) {
-        pane.kill();
-        await exited;
+    paint();
+    t.after(() => {
+      screen?.dispose();
+      for (const k of [
+        "XDG_CONFIG_HOME",
+        "PEAR_REVIEW_STATE_DIR",
+        "NO_COLOR",
+      ]) {
+        if (prev[k] === undefined) delete process.env[k];
+        else process.env[k] = prev[k];
       }
-      pending?.destroy();
-      server.close();
       rmSync(root, { recursive: true, force: true });
-    });
-    let raw = "",
-      error = "";
-    pane.stdout.setEncoding("utf8").on("data", (chunk) => {
-      raw = (raw + chunk).split("\x1b[H").at(-1)!;
-    });
-    pane.stderr.on("data", (chunk) => {
-      error += chunk;
     });
     const frame = async (pattern: RegExp) => {
       for (let i = 0; i < 500; i++) {
-        const text = stripVTControlCharacters(raw);
-        if (pattern.test(text)) return text;
-        if (pane.exitCode !== null) break;
+        if (pattern.test(raw)) return raw;
         await wait(10);
       }
-      assert.fail(`Missing ${pattern}: ${error}\n${raw}`);
+      assert.fail(`Missing ${pattern}: ${raw}`);
     };
-    const key = (s: string) => pane.stdin.write(s);
+    const key = (s: string) => {
+      for (const ch of s)
+        screen!.handle(ch, {
+          name:
+            ch === "\r"
+              ? "return"
+              : ch === "\x1b"
+                ? "escape"
+                : ch === "\x13"
+                  ? "s"
+                  : ch.toLowerCase(),
+          ctrl: ch === "\x13",
+        });
+    };
+    assert.match(raw.split("\n")[2], /^◌ Grouping changes…/);
     await frame(/2 pears · 0 drafts/);
     // Retired review commands must not intercept the next Ask or Apply action.
     key("ctTAn");
@@ -251,12 +184,12 @@ for (const cols of [80, 140])
     key("ctT?Why?\rExplain.");
     const composer = await frame(/Explain\./);
     assert.match(composer, /Ask this pear · whole group · read-only/);
-    assert.match(composer, /2\. beta/);
+    assert.match(composer, /> 1\. alpha/);
     assert.match(composer.slice(composer.indexOf("Explain.")), /alpha\.txt/);
     key("\x13z");
     await frame(/Ask this pear · ◐ Pi is answering…/);
     key("j");
-    const away = await frame(/› .*2\. beta/);
+    const away = await frame(/> 2\. beta/);
     assert.doesNotMatch(away, /Ask this pear/);
     assert.match(away, /1\. alpha.*◐/);
     for (let i = 0; i < 500 && !pending; i++) await wait(10);
@@ -266,8 +199,8 @@ for (const cols of [80, 140])
     const answer = Array.from({ length: 25 }, (_, i) => `reason ${i + 1}`).join(
       "\n",
     );
-    pending.end(JSON.stringify({ result: answer }) + "\n");
-    await frame(/1\. alpha.*✦1/);
+    pending(answer);
+    await frame(/1\. alpha[^\n]*\n[^\n]*✦1/);
     key("k");
     await frame(/Ask this pear · ✦1 answer ready/);
     key("z");
@@ -280,11 +213,15 @@ for (const cols of [80, 140])
     await frame(new RegExp(`↕ lines 1–${page} of 27`));
     key("What about <T>?\x13");
     await frame(/Pi is answering · browse/);
-    for (let i = 0; i < 500 && payload.request !== "What about <T>?"; i++)
+    for (
+      let i = 0;
+      i < 500 && String(payload.request) !== "What about <T>?";
+      i++
+    )
       await wait(10);
     assert.equal(payload.request, "What about <T>?");
     assert.deepEqual(payload.history, [{ question: "Why?\nExplain.", answer }]);
-    pending.end(JSON.stringify({ result: "Done." }) + "\n");
+    pending("Done.");
     await frame(/Pi: Done\./);
     key("\x1b");
     await frame(/✦2 answers ready/);

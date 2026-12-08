@@ -118,7 +118,7 @@ export function useTheme(id: string) {
 }
 // Restore the pane palette after a nested component resets SGR or a terminal erases to EOL.
 export function themedRow(line: string) {
-  if (!colors || process.env.NO_COLOR !== undefined) return line + "\x1b[K";
+  if (!colors || process.env.NO_COLOR !== undefined) return line;
   const fg = `\x1b[38;2;${colors.text}m`,
     bg = `\x1b[48;2;${colors.background}m`;
   return (
@@ -128,6 +128,6 @@ export function themedRow(line: string) {
       .replaceAll("\x1b[0m", "\x1b[0m" + fg + bg)
       .replaceAll("\x1b[39m", fg)
       .replaceAll("\x1b[49m", bg) +
-    "\x1b[K\x1b[0m"
+    "\x1b[0m"
   );
 }

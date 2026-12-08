@@ -1,28 +1,39 @@
 import { capture, type Snapshot, type Region } from "./git.ts";
-import {
-  AnalysisSchema,
-  sections,
-  validate,
-  type Analysis,
-  type Section,
-} from "./analysis.ts";
+import { sections, validate, type Analysis, type Section } from "./analysis.ts";
 import { answer, draft, freeze, openState, type Note } from "./state.ts";
 
-import { NotDispatched } from "./wire.ts";
+import { randomUUID } from "node:crypto";
+import {
+  NotDispatched,
+  sameBinding,
+  type Agent,
+  type AgentRequest,
+} from "./agent.ts";
 
-type Send = (message: object) => Promise<{ result: string }>;
-export class PaneReview {
+export class ReviewController {
   snap: Snapshot;
   store: ReturnType<typeof openState>;
   session: string;
-  send: Send;
+  agent: Agent;
+  private async run(request: AgentRequest) {
+    const result = await this.agent.run(structuredClone(request));
+    if (
+      this.agent.status() === "disconnected" ||
+      result.id !== request.id ||
+      result.revision !== request.revision ||
+      !sameBinding(result.binding, request.binding) ||
+      result.kind !== request.kind
+    )
+      throw Error("Unmatched review result");
+    return result;
+  }
   analysis: Analysis = { summary: "", sections: [] };
   workRevision = "";
-  constructor(snap: Snapshot, session: string, send: Send) {
+  constructor(snap: Snapshot, agent: Agent) {
     this.snap = snap;
     this.store = openState(snap);
-    this.session = session;
-    this.send = send;
+    this.session = agent.binding.session;
+    this.agent = agent;
   }
   get data() {
     return this.store.data;
@@ -37,10 +48,12 @@ export class PaneReview {
       };
     return this.cache.rows;
   }
-  async refresh() {
-    const s = await capture(this.snap.root, this.snap.base);
+  async refresh(initial?: Snapshot) {
+    const s = initial ?? (await capture(this.snap.root, this.snap.base));
     if (s.branch !== this.snap.branch)
-      throw Error("Branch changed. Reopen Pear.");
+      throw Error(
+        "The branch changed. Start a new review runtime before refreshing this comparison.",
+      );
     this.snap = s;
     this.workRevision = s.base ? (await capture(s.root)).revision : s.revision;
     if (
@@ -59,21 +72,23 @@ export class PaneReview {
       if ((remaining -= patch.length + r.label.length + 100) < 0) break;
       sent.push({ ...r, patch });
     }
-    const a = sent.some((r) => !r.context)
-      ? validate(
-          JSON.parse(
-            (
-              await this.send({
-                kind: "group",
-                prompt: `Group the captured hunks by behavior across files. Explain before/after; distinguish observed evidence from inferred intent. Each primary ID belongs to one pear; omit uncertain changes. Return JSON matching ${JSON.stringify(AnalysisSchema)} as the result string.\n${JSON.stringify({ comparison: s.comparison, regions: sent })}`,
-              })
-            ).result,
-          ),
-          sent,
-        )
-      : { summary: "No analyzable changes.", sections: [] };
+    let a: Analysis = { summary: "No analyzable changes.", sections: [] };
+    if (sent.some((r) => !r.context)) {
+      const result = await this.run({
+        kind: "group",
+        id: randomUUID(),
+        binding: this.agent.binding,
+        revision: s.revision,
+        comparison: s.comparison,
+        regions: sent,
+      });
+      if (result.kind !== "group") throw Error("Expected grouping");
+      a = validate(result.analysis, sent);
+    }
     if ((await capture(s.root, s.base)).revision !== s.revision)
       throw Error("Source changed during grouping. Refresh.");
+    if (this.agent.status() === "disconnected")
+      throw Error("Review disconnected");
     this.analysis = this.data.analysis = a;
     this.data.revision = s.revision;
     this.data.analysisSession = this.session;
@@ -101,21 +116,20 @@ export class PaneReview {
   async submit(notes: Note[], edit: boolean) {
     if (
       !notes.length ||
+      (!edit && notes.length !== 1) ||
+      new Set(notes).size !== notes.length ||
+      notes.some((n) => !this.data.comments.includes(n)) ||
       notes.some((n) => n.batch || (n.kind === "Edit request") !== edit)
     )
       throw Error("Invalid selection");
-    if (
-      edit &&
-      (notes.some((n) => n.revision !== this.snap.revision) ||
-        (await capture(this.snap.root, this.snap.base)).revision !==
-          this.snap.revision)
-    )
+    if (edit && notes.some((n) => n.revision !== this.snap.revision))
       throw Error("Stale request; refresh and draft against the current diff.");
     const b = freeze(this.data, this.session, new Set(notes.map((n) => n.id)));
     this.store.save();
     try {
       const payload = notes.map((n) => ({
         id: n.id,
+        thread: n.thread,
         pear: n.title,
         revision: n.revision,
         evidence: n.evidence,
@@ -131,19 +145,46 @@ export class PaneReview {
                 answer: p.answer!.slice(0, 4000),
               })),
       }));
-      const { result } = await this.send({
-        kind: edit ? "apply" : "ask",
-        workRevision: this.workRevision,
-        prompt: `Comparison: ${this.snap.comparison}. ${edit ? "Return a JSON object mapping each request ID to its result. Report what changed and tests actually run." : "Answer the question using the evidence and this conversation."}\n${JSON.stringify(payload)}`,
-      });
-      const replies = edit ? JSON.parse(result) : { [notes[0].id]: result };
-      for (const n of notes) answer(this.data, b.id, n.id, replies[n.id]);
+      const common = {
+        id: b.id,
+        binding: this.agent.binding,
+        revision: this.snap.revision,
+        comparison: this.snap.comparison,
+      };
+      const request: AgentRequest = structuredClone(
+        edit
+          ? {
+              ...common,
+              kind: "apply" as const,
+              workRevision: this.workRevision,
+              edits: payload,
+            }
+          : { ...common, kind: "ask" as const, question: payload[0] },
+      );
+      if (edit) {
+        const current = await capture(this.snap.root, this.snap.base).catch(
+          (e) => {
+            throw new NotDispatched(String(e));
+          },
+        );
+        if (current.revision !== request.revision)
+          throw new NotDispatched(
+            "Stale request; refresh and draft against the current diff.",
+          );
+      }
+      const result = await this.run(request);
+      if (result.kind === "group") throw Error("Unexpected grouping result");
+      for (const n of notes)
+        answer(this.data, b.id, n.id, result.replies[n.id]);
       b.status = "completed";
     } catch (e) {
       if (edit && e instanceof NotDispatched) {
         for (const n of notes) delete n.batch;
         this.data.batches = this.data.batches.filter((batch) => batch !== b);
-      } else b.status = "interrupted";
+      } else {
+        b.status = "interrupted";
+        b.problem = String(e).slice(0, 500);
+      }
       throw e;
     } finally {
       this.store.save();

@@ -51,7 +51,7 @@ export async function pager(
           clip(
             t.fg(
               "dim",
-              `${pos + 1}/${lines.length} · ↑↓ scroll · PgUp/PgDn · Esc back`
+              `${pos + 1}/${lines.length} · ↑↓ scroll · < > page · Esc back`
             ),
             w
           ),
@@ -59,8 +59,8 @@ export async function pager(
       },
       handleInput(d) {
         if (k.matches(d, "tui.select.cancel") || d === "q") return done();
-        if (matchesKey(d, "pageDown") || d === " ") pos += size;
-        else if (matchesKey(d, "pageUp")) pos -= size;
+        if (d === ">" || matchesKey(d, "pageDown") || d === " ") pos += size;
+        else if (d === "<" || matchesKey(d, "pageUp")) pos -= size;
         else if (k.matches(d, "tui.select.down") || d === "j") pos++;
         else if (k.matches(d, "tui.select.up") || d === "k") pos--;
         else if (matchesKey(d, "home")) pos = 0;

@@ -2,23 +2,19 @@
   "name": "pear-review",
   "version": "0.1.0",
   "description": "A keyboard-first terminal review of related Git changes, connected to your Pi session",
-  "bin": {
-    "pear-review": "dist/pane.js"
-  },
   "type": "module",
   "keywords": [
     "pi-package"
   ],
   "files": [
-    "src",
     "dist",
     "README.md",
     "THEME-NOTICES",
-    "scripts/theme-assets.mjs"
+    "docs/integrations.md"
   ],
   "pi": {
     "extensions": [
-      "./src/index.ts"
+      "./dist/index.js"
     ]
   },
   "engines": {
@@ -26,20 +22,22 @@
   },
   "scripts": {
     "themes:update": "node scripts/theme-assets.mjs",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "prepack": "npm run build",
     "test": "node --test test/*.test.ts",
     "check": "tsc --noEmit"
   },
   "dependencies": {
-    "@earendil-works/pi-tui": "1.6.0",
-    "diff": "8.0.4",
-    "typebox": "1.3.27"
+    "diff": "8.0.4"
   },
   "peerDependencies": {
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*",
     "@earendil-works/pi-coding-agent": "*"
   },
   "devDependencies": {
+    "@earendil-works/pi-tui": "1.6.0",
+    "typebox": "1.3.27",
     "@earendil-works/pi-coding-agent": "1.6.0",
     "@shikijs/themes": "4.6.1",
     "@types/node": "24.19.2",

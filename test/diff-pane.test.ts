@@ -15,10 +15,10 @@ import {
 } from "../src/diff-pane.ts";
 import {
   explanation,
-  pearLabel,
-  pearStatuses,
-  answeredThreads,
-  pearCounts,
+  pearCard,
+  cardViewport,
+  pearActivity,
+  pearStats,
 } from "../src/pear-layout.ts";
 import type { Note } from "../src/state.ts";
 
@@ -341,7 +341,7 @@ test("Ask card scopes and shades its four bands, styles code, and folds without 
     const folded = draw(true).map(plain);
     assert.ok(
       folded.some((s) =>
-        s.includes(`✦ Pi answered ${before ? "Before" : "After"} :44`),
+        s.includes(`✦ Agent answered ${before ? "Before" : "After"} :44`),
       ),
     );
     assert.ok(!folded.some((s) => s.includes("Follow-up…")));
@@ -456,18 +456,37 @@ test("sidebar counts retain green/red foreground on selected and unselected pear
     if (saved === undefined) delete process.env.NO_COLOR;
     else process.env.NO_COLOR = saved;
   });
+  const card = {
+    title: "Review the longer title",
+    index: 0,
+    files: ["dir/a", "b", "c"],
+    add: 24,
+    del: 6,
+    answered: 2,
+    drafts: 1,
+    status: "◐",
+  };
   for (const selected of [false, true]) {
-    const label = pearLabel("Review", 0, "●", 30, [24, 6], 0, selected);
-    assert.match(
-      label,
-      /\x1b\[38;2;174;211;181m\+24\x1b\[39m \x1b\[38;2;227;178;184m−6\x1b\[39m/,
+    const lines = pearCard({ ...card, selected }, 38);
+    assert.equal(lines.length, selected ? 3 : 2);
+    assert.ok(
+      lines.every((s) => visibleWidth(s) === 38 && plain(s).startsWith("┃ ")),
     );
-    assert.equal(visibleWidth(label), 30);
+    assert.match(plain(lines[0]), /1\. Review the longer title +◐$/);
+    if (selected) {
+      assert.match(plain(lines[0]), /^┃ > /);
+      assert.match(plain(lines[2]), /^┃ ▸ a, b, \+1/);
+      assert.ok(lines.every((s) => s.includes("\x1b[48;2;35;40;52m")));
+    }
+    const label = lines[1];
+    assert.match(label, /\x1b\[38;2;174;211;181m\+24/);
+    assert.match(label, /\x1b\[38;2;227;178;184m−6/);
+    assert.match(plain(label), /3 files · \+24 −6 +✦2 · 1 draft$/);
   }
   process.env.NO_COLOR = "1";
-  const mono = pearLabel("Review", 0, "●", 30, [24, 6]);
+  const mono = pearCard({ ...card, selected: true, drafts: 0 }, 38).join("\n");
   assert.doesNotMatch(mono, /\x1b\[38/);
-  assert.match(plain(mono), /\+24 −6 ●$/);
+  assert.match(plain(mono), /\+24 −6 +✦2 answers/);
 });
 
 test("right-aligned statuses project saved replies and reviewer resolution, not mere selection", () => {
@@ -482,25 +501,54 @@ test("right-aligned statuses project saved replies and reviewer resolution, not 
     kind: "Question",
     text: "?",
   };
-  assert.deepEqual(pearStatuses(rows, [n], []), ["●", "●"]);
-  assert.deepEqual(answeredThreads(rows, [n]), [0, 0]);
+  const activity = (done: string[] = []) => pearActivity(rows, [n], done)[0];
+  assert.deepEqual(activity(), { status: "●", answered: 0, drafts: 0 });
   assert.deepEqual(
-    answeredThreads(rows, [
-      { ...n, answer: "yes" },
-      { ...n, id: "followup", answer: "indeed" },
-    ]),
+    pearActivity(
+      rows,
+      [
+        { ...n, answer: "yes" },
+        { ...n, id: "followup", answer: "indeed" },
+      ],
+      [],
+    ).map((a) => a.answered),
     [1, 0],
   );
-  assert.match(plain(pearLabel("Title", 0, "◐", 28, [2, 1], 1)), /✦1 ◐$/);
   n.unread = true;
   n.answer = "Answer";
-  assert.deepEqual(pearStatuses(rows, [n], []), ["✦", "●"]);
+  assert.equal(activity().status, "◐");
   delete n.unread;
-  assert.deepEqual(pearStatuses(rows, [n], []), ["◐", "●"]);
-  assert.deepEqual(pearStatuses(rows, [n], ["thread"]), ["✓", "●"]);
-  const label = pearLabel("A very long 梨 title that cannot fit", 0, "✦", 20);
-  assert.equal(visibleWidth(label), 20);
-  assert.match(plain(label), / ✦$/);
+  assert.equal(activity().status, "◐");
+  assert.equal(activity(["thread"]).status, "✓");
+  const [title] = pearCard(
+    {
+      ...activity(),
+      title: "A very long 梨 title that cannot fit",
+      index: 0,
+      files: [],
+      add: 0,
+      del: 0,
+      selected: true,
+    },
+    20,
+  );
+  assert.equal(visibleWidth(title), 20);
+  assert.match(plain(title), /… ◐$/);
+});
+
+test("filtered card view keeps all three selected lines on screen", () => {
+  const indices = [2, 4, 7, 9];
+  for (const selected of indices)
+    for (const height of [3, 4, 5, 6, 10]) {
+      const lines = cardViewport(indices, selected, 12, height, (i) =>
+        i === selected ? ["title", "meta", "preview"] : [String(i), "meta"],
+      );
+      assert.ok(lines.length <= height);
+      assert.deepEqual(
+        lines.slice(lines.indexOf("title"), lines.indexOf("title") + 3),
+        ["title", "meta", "preview"],
+      );
+    }
 });
 
 test("soft wrap preserves Unicode source and logical anchors, side layout pairs edits without crossing hunks", () => {
@@ -531,11 +579,7 @@ test("soft wrap preserves Unicode source and logical anchors, side layout pairs 
       assert.ok(screen.some((s) => s.includes("old") && s.includes("梨")));
     }
   }
-  assert.deepEqual(pearCounts(["b"], [reg]), [2, 1]);
-  assert.match(
-    plain(pearLabel("Long pear title", 0, "●", 20, [2, 1])),
-    /\+2 −1 ●$/,
-  );
+  assert.deepEqual(pearStats(["b"], [reg]), { files: [path], add: 2, del: 1 });
   assert.equal(visibleWidth(headerShade("Summary", 65)), 65);
 });
 

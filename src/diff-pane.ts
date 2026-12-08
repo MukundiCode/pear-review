@@ -24,7 +24,7 @@ export const ink = (s: string, i: number) =>
       : `\x1b[38;5;${palette[i % palette.length]}m${s}\x1b[39m`;
 // Reverse only the selected cells; SGR 27 restores their enclosing diff band's background.
 export const inv = (s: string) => `\x1b[7m${s}\x1b[27m`;
-const dim = (s: string) =>
+export const dim = (s: string) =>
   colors && !mono()
     ? `\x1b[38;2;${colors.muted}m${s}\x1b[39m`
     : `\x1b[2m${s}\x1b[22m`;
@@ -287,6 +287,7 @@ export type InlineComposer = {
   folded?: boolean;
   wholePear?: { summary: string; focused: boolean };
   answered?: boolean;
+  responder?: string;
   chat?: {
     messages: string[];
     offset: number;
@@ -384,7 +385,7 @@ export function askCard(
         justify(
           e.wholePear
             ? `✦ Ask this pear · ${clean(e.wholePear.summary)}`
-            : `✦ ${e.answered ? "Pi answered" : e.chat ? "Ask thread" : "Ask draft"} ${aligned}`,
+            : `✦ ${e.answered ? `${e.responder ?? 'Agent'} answered` : e.chat ? "Ask thread" : "Ask draft"} ${aligned}`,
           e.wholePear ? "[z] expand" : "[z]",
         ),
         "heading",

@@ -22,7 +22,7 @@ import {
 } from "../src/view-state.ts";
 import { themeNames } from "@shikijs/themes";
 import { themes, colors, useTheme, themedRow } from "../src/themes.ts";
-import { themeSelector, terminalInput } from "../src/pane-controls.ts";
+import { themeSelector } from "../src/pane-controls.ts";
 import {
   diffLines,
   changeCounts,
@@ -240,17 +240,4 @@ test("light and dark editor palettes maintain readable text on every row band; m
     /\x1b\[(?:38|48);/,
   );
   assert.match(changeCounts(2, 3), /\+2.*−3/);
-});
-
-test("fragmented SGR clicks never leak coordinates into typed text", () => {
-  let typed = "",
-    clicks: number[][] = [];
-  const send = terminalInput(
-    (s) => (typed += s),
-    (x, y) => clicks.push([x, y]),
-  );
-  for (const part of ["a\x1b", "[<0;", "14;2M", "\x1b[<0;14;2m", "b"])
-    send(part);
-  assert.equal(typed, "ab");
-  assert.deepEqual(clicks, [[14, 2]]);
 });
