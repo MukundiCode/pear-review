@@ -1,33 +1,69 @@
 #!/usr/bin/env node
 import { emitKeypressEvents, type Key } from "node:readline";
 import {
-  truncateToWidth,
+  sliceByColumn,
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
+import { PassThrough } from "node:stream";
+import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import {
+  actions,
+  groups,
+  Picker,
+  terminalInput,
+  themeSelector,
+  settingsSelector,
+  type Item,
+} from "./pane-controls.ts";
+import {
+  anchor,
+  matches,
+  fileKey,
+  editorKey,
+  projectFiles,
+  setFilesOpen,
+  viewState,
+  type Editor,
+} from "./view-state.ts";
+import { preferences, defaults, type Preferences } from "./preferences.ts";
+import { themes, useTheme, themedRow } from "./themes.ts";
+import { displayOptions, type DiffLine } from "./diff-pane.ts";
 import { branches, capture } from "./git.ts";
 import { request } from "./wire.ts";
-import { PaneReview, diffLines } from "./pane-review.ts";
+import { PaneReview } from "./pane-review.ts";
+import {
+  clean,
+  clip,
+  ink,
+  inv,
+  diffLines,
+  askCard,
+  reviewJump,
+  diffViewport,
+  type DiffScroll,
+  headerShade,
+  projection,
+} from "./diff-pane.ts";
 import { destination, type Note } from "./state.ts";
+import {
+  explanation,
+  pearLabel,
+  pearStatuses,
+  answeredThreads,
+  pearCounts,
+} from "./pear-layout.ts";
 
 const out = process.stdout,
   input = process.stdin;
-// No code, path, comment, or model output may supply terminal control sequences.
-const clean = (s: string) =>
-  s.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, " ");
-const clip = (s: string, w: number) => truncateToWidth(s, Math.max(1, w), "…");
-const palette = (process.env.PEAR_COLORS || "81,215,141,114,209,153")
-  .split(",")
-  .map(Number)
-  .filter((n) => Number.isInteger(n) && n >= 0 && n <= 255);
-const ink = (s: string, i: number) =>
-  process.env.NO_COLOR !== undefined || !palette.length || i < 0
-    ? s
-    : `\x1b[38;5;${palette[i % palette.length]}m${s}\x1b[39m`;
-const inv = (s: string) => `\x1b[7m${s}\x1b[27m`;
 
 async function run(path: string) {
-  const { cwd, session } = await request(path, { kind: "hello" });
+  const {
+    cwd,
+    session,
+    version: hostVersion,
+  } = await request(path, { kind: "hello" });
   const load = async (base: string) =>
     new PaneReview(await capture(cwd, base), session, (m) => request(path, m));
   let r = await load(""),
@@ -40,16 +76,108 @@ async function run(path: string) {
     busy = "",
     notice = "",
     ended = false;
-  let scroll = 0;
+  const prefs = preferences(r.snap.root);
+  let view = viewState(r.store.file),
+    ready = false,
+    overlay: Picker | undefined,
+    preview = "",
+    groupFilter = "",
+    search = "",
+    editorId = "",
+    connected = true,
+    operation = "ready";
+  let hits: { x: number; y: number; end: number; click: () => void }[] = [];
+  let saveTimer: NodeJS.Timeout | undefined;
+  const hit = (x: number, y: number, len: number, click: () => void) =>
+    hits.push({ x, y, end: x + len, click });
+  const availableTheme = () =>
+    themes.some((t) => t.id === prefs.value.theme)
+      ? prefs.value.theme
+      : "inherit";
+  notice =
+    prefs.error ||
+    (availableTheme() !== prefs.value.theme
+      ? `Unavailable theme: ${prefs.value.theme}; using Inherit`
+      : "");
+  let scroll = 0,
+    sidebar = prefs.value.sidebar,
+    side = prefs.value.layout === "split",
+    continuation = 0,
+    backContinuation = 0,
+    paneWidth = 80;
+  let expandedPear = "",
+    explanationOffset = 0,
+    explanationLimit = 0,
+    explanationPage = 1;
   let mode: "review" | "input" | "drafts" | "discussion" | "bases" = "review",
     entry = "",
+    caret = 0,
     ask = false,
     target: Note["target"],
     menu = 0,
     refs: string[] = [],
     chosen = new Set<string>();
   let composing: ReturnType<typeof row>;
+  let chatThread: string | undefined,
+    chatOffset = 0,
+    chatFolded = false,
+    chatPending = "",
+    chatError = "";
+  let pin:
+    | {
+        thread: string;
+        section: string;
+        revision: string;
+        region: string;
+        number: string;
+        kind: string;
+        continuation: number;
+        text: string;
+        caret: number;
+        folded: boolean;
+        offset: number;
+      }
+    | undefined;
   const row = () => r.rows[idx];
+  type GroupCard = {
+    folded: boolean;
+    offset: number;
+    page: number;
+    text: string;
+    caret: number;
+    error: string;
+  };
+  const groupCards = new Map<string, GroupCard>();
+  // Unlike line threads, a whole-pear conversation has exactly one anchor per revision.
+  const groupThread = (section = row()) =>
+    `pear:${r.snap.revision}:${section?.id}`;
+  let pendingGroup = "";
+  function groupCard(create = false) {
+    const thread = groupThread();
+    let card = groupCards.get(thread);
+    if (!card && (create || r.data.comments.some((n) => n.thread === thread))) {
+      card = {
+        folded: !create,
+        offset: -1,
+        page: 1,
+        text: "",
+        caret: 0,
+        error: "",
+      };
+      groupCards.set(thread, card);
+    }
+    return card;
+  }
+  function focusGroup() {
+    const card = groupCard(true)!;
+    card.folded = false;
+    entry = card.text;
+    caret = card.caret;
+    ask = true;
+    target = undefined;
+    composing = row();
+    mode = "input";
+  }
   const drafts = () =>
     r.data.comments.filter((n) => n.kind === "Edit request" && !n.batch);
   let history = false;
@@ -57,6 +185,8 @@ async function run(path: string) {
     history
       ? r.data.comments
       : r.data.comments.filter((n) => destination(n, r.rows) === row()?.id);
+  const expanded = new Set<string>();
+  const diffScroll: DiffScroll = {};
   let lineCache:
     | {
         rows: typeof r.rows;
@@ -65,60 +195,115 @@ async function run(path: string) {
         lines: ReturnType<typeof diffLines>;
       }
     | undefined;
-  const lines = () => {
+  const pearCache = new WeakMap<typeof r.rows, Map<number, DiffLine[]>>();
+  const rawLines = (pear = idx) => {
     const rows = r.rows;
+    if (!file) {
+      let cache = pearCache.get(rows);
+      if (!cache) {
+        cache = new Map();
+        pearCache.set(rows, cache);
+      }
+      let result = cache.get(pear);
+      if (!result) {
+        const primary = new Set(rows[pear]?.primary);
+        result = diffLines(
+          r.snap.regions.filter((g) => primary.has(g.id)),
+          rows,
+          r.snap.files,
+        );
+        cache.set(pear, result);
+      }
+      return result;
+    }
     if (
       !lineCache ||
       lineCache.rows !== rows ||
-      lineCache.idx !== idx ||
+      lineCache.idx !== pear ||
       lineCache.file !== file
     ) {
-      const primary = new Set(rows[idx]?.primary);
       lineCache = {
         rows,
-        idx,
+        idx: pear,
         file,
         lines: diffLines(
-          r.snap.regions.filter((g) =>
-            file ? g.path === file && !g.context : primary.has(g.id),
-          ),
+          r.snap.regions.filter((g) => g.path === file && !g.context),
           rows,
+          r.snap.files,
+          file
+            ? prefs.value.foldContext
+              ? expanded
+              : new Set(
+                  r.snap.regions
+                    .filter((g) => !expanded.has(g.id))
+                    .map((g) => g.id),
+                )
+            : undefined,
         ),
       };
     }
     return lineCache.lines;
   };
+  let visibleCache:
+    | { source: DiffLine[]; headers: DiffLine[]; lines: DiffLine[] }
+    | undefined;
+  function lines(pear = idx) {
+    const source = rawLines(pear);
+    if (file) return source;
+    if (visibleCache?.source !== source)
+      visibleCache = projectFiles(
+        source,
+        view.data.folds,
+        r.rows[pear]?.id,
+        prefs.value.filesExpanded,
+      );
+    return visibleCache.lines;
+  }
   const clamp = (n: number, count: number) =>
     Math.max(0, Math.min(n, count - 1));
   const wide = () => out.columns >= 90;
-  const list = (items: string[], height: number, sel: number) => {
+  const list = (
+    items: string[],
+    height: number,
+    sel: number,
+    invertWholeRow = true,
+  ) => {
     const start = Math.max(0, sel - height + 1);
     return items
       .slice(start, start + height)
-      .map((x, i) => (i + start === sel ? inv("› " + x) : "  " + x));
+      .map((x, i) =>
+        i + start === sel
+          ? invertWholeRow
+            ? inv("› " + x)
+            : inv("› ") + x
+          : "  " + x,
+      );
   };
   function render() {
     if (ended) return;
-    const w = Math.max(20, out.columns || 80),
-      h = Math.max(5, (out.rows || 24) - 3),
-      split = wide() && !file ? Math.min(34, Math.floor(w * 0.3)) : 0;
+    hits = [];
+    useTheme(preview || availableTheme());
+    displayOptions(prefs.value.wrap, prefs.value.numbers);
+    const w = Math.max(1, out.columns || 80),
+      h = Math.max(1, (out.rows || 24) - 4),
+      split =
+        wide() && sidebar && !file ? Math.min(34, Math.floor(w * 0.3)) : 0;
     const wrap = (s: string, width = w) => wrapTextWithAnsi(clean(s), width);
     let body: string[] = [],
       help = "",
       title = "PEAR  " + clean(r.snap.comparison);
-    if (mode === "input") {
-      title = ask
-        ? "ASK · " + clean(composing?.title || "")
-        : "DRAFT CHANGE · " +
-          clean(
-            target
-              ? `${target.path}:${target.start}–${target.end}`
-              : composing?.title || "",
-          );
+    const inline = mode === "input" && detail;
+    const groupInput = mode === "input" && !detail && ask;
+    if (mode === "input" && !inline && !groupInput) {
+      title =
+        "DRAFT CHANGE · " +
+        clean(
+          target
+            ? `${target.path}:${target.start}–${target.end}`
+            : composing?.title || "",
+        );
       body = wrap(entry + "▏").slice(-h);
-      help = ask
-        ? "Enter ask Pi   Esc cancel"
-        : "Enter save draft   Esc cancel";
+      help = "Enter save draft   Esc cancel";
     } else if (mode === "drafts") {
       title = "APPLY · select requests for Pi";
       body = list(
@@ -140,6 +325,14 @@ async function run(path: string) {
       const ns = notes();
       menu = clamp(menu, ns.length);
       const n = ns[menu];
+      const answerLines = n
+        ? wrap(
+            n.answer ||
+              (n.batch
+                ? `Batch ${r.data.batches.find((b) => b.id === n.batch)?.status}`
+                : "Not sent"),
+          )
+        : [];
       const content = n
         ? [
             ...wrap(
@@ -149,17 +342,27 @@ async function run(path: string) {
               `${r.data.resolved.includes(n.thread) ? "Resolved · " : ""}${n.kind}: ${n.text}`,
             ),
             "",
-            ...wrap(
-              n.answer ||
-                (n.batch
-                  ? `Batch ${r.data.batches.find((b) => b.id === n.batch)?.status}`
-                  : "Not sent"),
-            ),
+            ...answerLines,
           ]
         : ["No discussion here."];
       scroll = clamp(scroll, Math.max(1, content.length - h + 1));
       body = content.slice(scroll, scroll + h);
-      help = "j/k scroll   [/] thread   x resolve   T all threads   Esc back";
+      if (
+        !overlay &&
+        n?.unread &&
+        n.answer &&
+        scroll + h > content.length - answerLines.length
+      ) {
+        delete n.unread;
+        try {
+          r.store.save();
+        } catch (e) {
+          n.unread = true;
+          notice = String(e);
+        }
+      }
+      help =
+        "j/k scroll   [/] thread   Enter jump   y copy answer   x resolve   T all   Esc back";
     } else if (mode === "bases") {
       title = "COMPARISON";
       body = list(
@@ -173,49 +376,258 @@ async function run(path: string) {
       const p = row(),
         ls = lines();
       pos = clamp(pos, ls.length);
-      const names = r.rows.map(
-        (s, i) => `${ink("┃", i)} ${i + 1}. ${clean(s.title)}`,
+      const statuses = pearStatuses(r.rows, r.data.comments, r.data.resolved);
+      const answered = answeredThreads(r.rows, r.data.comments);
+      const names = r.rows.map((s, i) =>
+        pearLabel(
+          s.title,
+          i,
+          pendingGroup === groupThread(s) ? "◐" : statuses[i],
+          (split || w) - 2,
+          pearCounts(s.primary, r.snap.regions),
+          answered[i],
+          i === idx,
+        ),
       );
-      const left = list(names, h, idx);
+      const group = !detail && !file ? groupCard() : undefined;
+      // When a side-by-side list won't fit, keep a small navigable list above the card.
+      const listRows =
+        group && !split && sidebar
+          ? Math.min(r.rows.length, 3, Math.max(1, h - 10))
+          : 0;
+      const rightHeight = h - listRows;
+      const allowed = filteredPears();
+      const left = list(
+        allowed.map((i) => names[i]),
+        listRows || h,
+        allowed.indexOf(idx),
+        false,
+      );
       const width = w - (split ? split + 3 : 0);
+      paneWidth = width;
       if (file) {
         const owner = ls[pos]?.owner ?? -1;
         title = `FILE DIFF · ${clean(file)} · ${ink("┃", owner)} ${clean(r.rows[owner]?.title || "Unassigned")}`;
       }
-      const header = file
-        ? []
-        : [
-            ...wrap(p?.title || "No pears", width),
-            ...wrap(
-              [p?.before, p?.after, p?.rationale].filter(Boolean).join(" → ") ||
-                r.analysis.summary ||
-                "Inspecting this comparison…",
-              width,
-            ),
-          ].slice(0, Math.max(2, Math.floor(h / 3)));
-      const count = Math.max(1, h - header.length),
-        start = Math.max(0, pos - count + 1);
+      title += side
+        ? width >= 48
+          ? " · Before │ After"
+          : " · Unified (narrow)"
+        : " · Unified";
+      const header: string[] = [];
+      explanationLimit = 0;
+      if (!file) {
+        const open = !!p && expandedPear === p.id;
+        const text = explanation(
+          [p?.before, p?.after, p?.rationale].filter(Boolean).join(" → ") ||
+            r.analysis.summary ||
+            "Inspecting this comparison…",
+          width,
+          open,
+        );
+        explanationPage = Math.max(1, h - 3); // Keep the title, spacer and at least one diff row.
+        explanationLimit = open
+          ? Math.max(0, text.length - explanationPage)
+          : 0;
+        explanationOffset = Math.min(explanationOffset, explanationLimit);
+        header.push(
+          headerShade(clean(p?.title || "No pears"), width),
+          ...text
+            .slice(explanationOffset, explanationOffset + explanationPage)
+            .map((line) => headerShade(line, width)),
+          "",
+        );
+      }
+      const pinPos =
+        pin &&
+        !inline &&
+        pin.section === p?.id &&
+        pin.revision === r.snap.revision
+          ? ls.findIndex(
+              (l) =>
+                l.reg.id === pin!.region &&
+                l.kind === pin!.kind &&
+                l.number === pin!.number,
+            )
+          : -1;
+      const parked = pinPos >= 0 && !group ? pin : undefined;
+      // On very short terminals prioritize the anchored row and editor over the explanation.
+      if ((inline && !chatFolded) || (parked && !parked.folded))
+        header.splice(
+          Math.max(0, h - (parked || (ask && chatThread) ? 12 : 6)),
+        );
+      const coord = (s: string) =>
+        s.startsWith("−") ? "L" + s.slice(1) : "R" + s;
+      const location = target
+        ? `${target.path} ${coord(target.start)}${target.end === target.start ? "" : "–" + coord(target.end)}`
+        : composing?.title || "pear";
+      const shownThread =
+        parked?.thread ?? (inline && ask ? chatThread : undefined);
+      const turns = shownThread
+        ? r.data.comments.filter((n) => n.thread === shownThread)
+        : [];
+      const messages = turns.flatMap((n) => [
+        "You: " + n.text,
+        n.answer
+          ? "Pi: " + n.answer
+          : n.id === chatPending
+            ? "Pi: Thinking…"
+            : "Pi: " + (chatError || "No answer received."),
+      ]);
+      const seen: Note[] = [];
+      if (group) {
+        const turns = r.data.comments.filter((n) => n.thread === groupThread());
+        const count = turns.filter((n) => n.answer).length;
+        const latest = turns.at(-1);
+        const pending = pendingGroup === groupThread();
+        const status = pending
+          ? "◐ Pi is answering…"
+          : latest && !latest.answer
+            ? "No answer received"
+            : count
+              ? `✦${count} ${count === 1 ? "answer" : "answers"} ready`
+              : "Draft";
+        // Preserve diff rows even when the explanation, input and answer are all long.
+        const reserve = Math.min(5, Math.max(1, rightHeight - 6));
+        header.splice(
+          Math.max(
+            1,
+            rightHeight - reserve - (group.folded ? 1 : turns.length ? 5 : 2),
+          ),
+        );
+        if (header.at(-1) === "") header.pop();
+        header.push(
+          ...askCard(
+            {
+              label: "Ask this pear",
+              ask: true,
+              folded: group.folded,
+              wholePear: {
+                focused: groupInput,
+                summary: status + (latest ? ` · “${latest.text}”` : ""),
+              },
+              text: groupInput ? entry : group.text,
+              caret: groupInput ? caret : group.caret,
+              chat: turns.length
+                ? {
+                    messages: turns.flatMap((n) => [
+                      "You: " + n.text,
+                      "Pi: " +
+                        (n.answer ||
+                          (pending && n === latest
+                            ? "◐ Pi is answering…"
+                            : (n === latest && group.error) ||
+                              "No answer received.")),
+                    ]),
+                    offset: group.offset,
+                    onWindow: (offset, visible, page) => {
+                      if (!pending || group.offset >= 0) group.offset = offset;
+                      group.page = Math.max(1, page);
+                      if (groupInput)
+                        turns.forEach((n, i) => {
+                          if (n.answer && n.unread && visible.has(i * 2 + 1))
+                            seen.push(n);
+                        });
+                    },
+                  }
+                : undefined,
+            },
+            width,
+            Math.max(1, rightHeight - header.length - reserve),
+          ),
+        );
+      }
+      const x0 = split ? split + 4 : 1,
+        y0 = 3 + listRows;
+      const showRight = file || !sidebar || split || detail || listRows;
+      if (!file && showRight && header.length < h - 1) {
+        const controls =
+          width >= 46
+            ? ["Collapse all files", "Expand all files", "Files…"]
+            : ["Collapse", "Expand", "Files…"];
+        let x = x0;
+        controls.forEach((label, i) => {
+          hit(x, y0 + header.length, label.length, () =>
+            activate(["C", "E", "F"][i]),
+          );
+          x += label.length + 3;
+        });
+        header.push(controls.join(" · "));
+      }
+      for (const l of file ? [] : visibleCache?.headers || [])
+        if (l.file.closed) {
+          const path = l.file.path;
+          l.file.indicator = Object.values(view.data.editors).some(
+            (e) =>
+              e.pear === p?.id &&
+              e.anchor?.path === path &&
+              e.revision === r.snap.revision,
+          )
+            ? "✎ "
+            : r.data.comments.some(
+                  (n) =>
+                    n.target?.path === path && destination(n, r.rows) === p?.id,
+                )
+              ? "✦ "
+              : "";
+        }
       const right = [
         ...header,
-        ...ls.slice(start, start + count).map((l, i) => {
-          const n = start + i,
-            selected =
-              detail &&
-              (n === pos ||
-                (mark >= 0 &&
-                  n >= Math.min(pos, mark) &&
-                  n <= Math.max(pos, mark)));
-          const code = clean(l.text);
-          const bar = ink(l.owner === idx ? "┃" : "│", l.owner);
-          const text = `${String(l.number).padStart(4)} ${code}`;
-          return (
-            bar +
-            (selected ? inv(clip(text, width - 1)) : clip(text, width - 1))
-          );
-        }),
+        ...diffViewport(
+          ls,
+          width,
+          rightHeight - header.length,
+          pos,
+          mark,
+          idx,
+          detail,
+          side,
+          continuation,
+          inline ? { ...diffScroll } : diffScroll,
+          inline || parked
+            ? {
+                pinned: parked
+                  ? { pos: pinPos, continuation: parked.continuation }
+                  : undefined,
+                label: `${ask ? "Ask pear" : "Draft change"} · ${location}`,
+                text: parked?.text ?? entry,
+                caret: parked?.caret ?? caret,
+                ask: !!parked || ask,
+                folded: parked?.folded ?? (ask && chatFolded),
+                answered: turns.some((n) => !!n.answer),
+                chat: turns.length
+                  ? {
+                      messages,
+                      offset: parked?.offset ?? chatOffset,
+                      onWindow: (offset, visible) => {
+                        if (parked) return; // Don't acknowledge answers while browsing elsewhere.
+                        chatOffset = offset;
+                        turns.forEach((n, i) => {
+                          if (n.answer && n.unread && visible.has(i * 2 + 1))
+                            seen.push(n);
+                        });
+                      },
+                    }
+                  : undefined,
+              }
+            : undefined,
+          !file && showRight
+            ? (y, path) =>
+                hit(x0, y0 + header.length + y, width, () => toggleFile(path))
+            : undefined,
+        ),
       ];
-      if (file || (!split && detail)) body = right;
-      else if (!split) body = left;
+      if (seen.length && !overlay) {
+        for (const n of seen) delete n.unread;
+        try {
+          r.store.save();
+        } catch (e) {
+          for (const n of seen) n.unread = true;
+          notice = String(e);
+        }
+      }
+      if (file || !sidebar || (!split && detail)) body = right;
+      else if (!split) body = listRows ? [...left, ...right] : left;
       else
         body = Array.from({ length: h }, (_, i) => {
           const a = clip(left[i] || "", split);
@@ -226,22 +638,108 @@ async function run(path: string) {
             (right[i] || "")
           );
         });
-      help = detail
-        ? "j/k lines  v range  c change  f file  ? ask  t replies  Esc back"
-        : "j/k pears  Enter diff  ? ask  c change  A apply  t replies  b base  r refresh  q quit";
+      help =
+        (detail ? "[ prev  ] next change  " : "") +
+        "s sidebar  d layout  " +
+        (explanationLimit
+          ? "< > scroll explanation   z collapse   j/k navigate"
+          : detail
+            ? "z explanation  j/k lines  v range  c change  f file  ? ask  t replies  Esc back"
+            : "j/k pears  Enter diff  ? ask  c change  A apply  t replies  b base  r refresh  q quit");
+      if (group)
+        help = group.folded
+          ? "j/k pears   z expand thread   ? reply   Enter diff"
+          : "j/k pears   < > scroll thread   z fold   ? reply   Enter diff";
     }
+    if (inline)
+      help = ask
+        ? chatFolded
+          ? "z unfold   Esc back to diff"
+          : "Ctrl+S send   < > scroll with empty input   z fold (Ctrl+Z while typing)   Esc back to diff"
+        : "Enter newline   Ctrl+S save draft   Esc cancel";
+    if (groupInput)
+      help =
+        "Enter newline   Ctrl+S send   < > scroll with empty input   z fold   Esc back to list";
     const status = clean(
-      busy || notice || `${r.rows.length} pears · ${drafts().length} drafts`,
+      [
+        connected
+          ? operation === "busy"
+            ? "Pi busy"
+            : "Pi connected"
+          : "Pi disconnected",
+        (busy &&
+          busy +
+            (operation === "queued" || operation === "dispatched"
+              ? " · " + operation
+              : "")) ||
+          notice ||
+          (mode === "input"
+            ? "Waiting for input"
+            : `${r.rows.length} pears · ${drafts().length} drafts`),
+        groupFilter && `Filter: ${groupFilter} (G clear)`,
+        search && `Search: ${search} (n/N, G clear)`,
+      ]
+        .filter(Boolean)
+        .join(" · "),
     );
+    const tabs = w < 60 ? ["Menu"] : [...groups];
+    let tabX = 1;
+    for (const tab of tabs) {
+      hit(tabX, 1, tab.length, () => openMenu(tab));
+      tabX += tab.length + 3;
+    }
+    // Overlay only its rectangle so theme previews retain a live surrounding diff.
+    const overlayTail = (line: string, left: number, width: number) =>
+      sliceByColumn(line, left, width - left, true);
+    if (overlay) {
+      hits = hits.filter((h) => h.y === 1);
+      const o = overlay,
+        items = o.visible,
+        room = Math.max(1, Math.min(12, h - 1)),
+        start = Math.max(0, o.index - room + 1);
+      const labels = items
+        .slice(start, start + room)
+        .map(
+          (it, i) =>
+            (o.index === start + i ? "› " : "  ") +
+            clean(it.label) +
+            (it.disabled ? " — " + it.disabled : ""),
+        );
+      if (!labels.length) labels.push("  No matches");
+      const box = Math.min(
+        w,
+        Math.max(28, ...[o.title, ...labels].map((s) => visibleWidth(s) + 3)),
+      );
+      const panel = [
+        `${o.title}${o.filter ? " · Filter: " + clean(o.query) : ""}`,
+        ...labels,
+      ];
+      panel.slice(0, h).forEach((s, i) => {
+        const text = clip(s, box);
+        body[i] =
+          headerShade(i === 1 + o.index - start ? inv(text) : text, box) +
+          (box < w ? " │" : "") +
+          (box + 2 < w ? overlayTail(body[i] || "", box + 2, w) : "");
+        if (i && items[start + i - 1])
+          hit(1, i + 3, box, () => choose(items[start + i - 1]));
+      });
+      help = "↑/↓ navigate   Enter accept   Esc cancel";
+    }
     out.write(
       "\x1b[H" +
         [
+          clip(
+            tabs.map((t) => (overlay?.title === t ? inv(t) : t)).join(" · ") +
+              "   [F10]",
+            w,
+          ),
           inv(clip(title, w)),
           ...Array.from({ length: h }, (_, i) => clip(body[i] || "", w)),
           clip(status, w),
           clip(help, w),
         ]
-          .map((x) => x + "\x1b[K")
+          .slice(0, Math.max(1, out.rows || 24))
+          .map(themedRow)
           .join("\r\n"),
     );
   }
@@ -255,63 +753,964 @@ async function run(path: string) {
     try {
       await fn();
     } catch (e) {
-      notice = String(e);
+      notice = "Failed: " + String(e);
+      if (/disconnected|ECONNREFUSED|ENOENT.*sock/i.test(notice))
+        connected = false;
     } finally {
       busy = "";
       render();
     }
   }
+  function activeEditor(): Editor | undefined {
+    if (mode !== "input" || !composing || !row()) return;
+    return {
+      revision: r.snap.revision,
+      pear: row().id,
+      section: composing.id,
+      file,
+      detail,
+      anchor: detail ? anchor(lines()[pos]) : undefined,
+      ask,
+      text: entry,
+      caret,
+      thread: chatThread,
+      target,
+    };
+  }
+  function remember() {
+    const e = activeEditor();
+    if (e) {
+      editorId = editorKey(e);
+      view.data.editors[editorId] = e;
+    }
+  }
+  function park() {
+    if (mode === "input") {
+      remember();
+      mode = "review";
+      editorId = "";
+    }
+  }
+  function resume(e?: Editor) {
+    if (refreshing) return false;
+    if (
+      !e ||
+      e.revision !== r.snap.revision ||
+      e.pear !== row()?.id ||
+      file !== e.file
+    )
+      return false;
+    const section = r.rows.find((s) => s.id === e.section);
+    if (!section) return false;
+    const n = e.detail ? lines().findIndex((l) => matches(l, e.anchor)) : 0;
+    if (n < 0) return false;
+    pos = n;
+    detail = e.detail;
+    ask = e.ask;
+    target = e.target;
+    entry = e.text;
+    caret = e.caret;
+    composing = section;
+    chatThread = e.thread;
+    chatFolded = false;
+    mode = "input";
+    editorId = editorKey(e);
+    if (!detail && ask) groupCard(true)!.folded = false;
+    return true;
+  }
+  let backAnchor: ReturnType<typeof anchor>;
+  function persist() {
+    if (!ready) return;
+    remember();
+    view.data.pin = pin;
+    view.data.context = [...expanded];
+    const card = groupCard();
+    view.data.group = card
+      ? { thread: groupThread(), folded: card.folded, offset: card.offset }
+      : undefined;
+    if (row())
+      view.data.position = {
+        revision: r.snap.revision,
+        pear: row().id,
+        file,
+        detail,
+        anchor: anchor(lines()[pos]),
+        editor: mode === "input" ? editorId : undefined,
+        discussion: mode === "discussion" ? notes()[menu]?.id : undefined,
+        history,
+        discussionOffset: scroll,
+        back: backAnchor,
+      };
+    view.save();
+  }
+  function schedule() {
+    if (!ready || ended) return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try {
+        persist();
+      } catch (e) {
+        notice = `View not saved: ${e}`;
+        render();
+      }
+    }, 180);
+  }
+  function restoreView() {
+    expandedPear = prefs.value.explanations ? row()?.id : "";
+    const v = view.data.position;
+    if (!prefs.value.restore || !v || v.revision !== r.snap.revision) return;
+    const i = r.rows.findIndex((s) => s.id === v.pear);
+    if (i < 0) return;
+    idx = i;
+    expandedPear = prefs.value.explanations ? row().id : "";
+    detail = v.detail;
+    backAnchor = v.back;
+    back = Math.max(
+      0,
+      lines().findIndex((l) => matches(l, backAnchor)),
+    );
+    file = v.file;
+    for (const key of view.data.context || []) expanded.add(key);
+    lineCache = undefined;
+    pin = view.data.pin;
+    if (view.data.group?.thread === groupThread()) {
+      const c = groupCard(true)!;
+      Object.assign(c, {
+        folded: view.data.group.folded,
+        offset: view.data.group.offset,
+      });
+      const draft = Object.values(view.data.editors).find(
+        (e) =>
+          !e.detail &&
+          e.ask &&
+          e.pear === row().id &&
+          e.revision === r.snap.revision,
+      );
+      if (draft) {
+        c.text = draft.text;
+        c.caret = draft.caret;
+      }
+    }
+    pos = Math.max(
+      0,
+      lines().findIndex((l) => matches(l, v.anchor)),
+    );
+    if (v.editor) resume(view.data.editors[v.editor]);
+    else if (v.discussion) {
+      history = !!v.history;
+      menu = notes().findIndex((n) => n.id === v.discussion);
+      if (menu >= 0) {
+        mode = "discussion";
+        scroll = v.discussionOffset || 0;
+      }
+    }
+  }
+  function filteredPears() {
+    if (!groupFilter) return r.rows.map((_, i) => i);
+    const q = groupFilter.toLowerCase(),
+      paths = new Map(r.snap.regions.map((g) => [g.id, g.path.toLowerCase()]));
+    return r.rows.flatMap((s, i) =>
+      !q ||
+      s.title.toLowerCase().includes(q) ||
+      s.primary.some((id) => paths.get(id)?.includes(q))
+        ? [i]
+        : [],
+    );
+  }
+  function fold(paths: string[], open: boolean, reveal = false) {
+    if (file || !row()) return;
+    const at = anchor(lines()[pos]);
+    park();
+    mode = "review";
+    setFilesOpen(view.data.folds, row().id, paths, open);
+    visibleCache = undefined;
+    const ls = lines(),
+      path = reveal ? paths[0] : at?.path;
+    pos = !reveal && at ? ls.findIndex((l) => matches(l, at)) : -1;
+    if (reveal && open)
+      pos = ls.findIndex(
+        (l) =>
+          l.file.path === path && l.kind === "code" && /^[+-]/.test(l.text),
+      );
+    if (pos < 0)
+      pos = Math.max(
+        0,
+        ls.findIndex((l) => l.file.path === path && l.kind === "file"),
+      );
+    detail = true;
+    mark = -1;
+    continuation = 0;
+    if (open && path) {
+      const draft = Object.values(view.data.editors).findLast(
+        (e) =>
+          e.detail &&
+          e.file === file &&
+          e.pear === row().id &&
+          e.revision === r.snap.revision &&
+          e.anchor?.path === path,
+      );
+      resume(draft);
+    }
+  }
+  function toggleFile(path: string) {
+    const open = !(
+      view.data.folds[fileKey(row().id, path)] ?? prefs.value.filesExpanded
+    );
+    fold([path], open, true);
+    if (mode !== "input")
+      pos = Math.max(
+        0,
+        lines().findIndex((l) => l.file.path === path && l.kind === "file"),
+      );
+  }
+  function reveal(i: number, l: DiffLine) {
+    park();
+    if (i !== idx) {
+      expandedPear = prefs.value.explanations ? r.rows[i].id : "";
+      explanationOffset = 0;
+    }
+    idx = i;
+    detail = true;
+    mode = "review";
+    if (groupFilter && !filteredPears().includes(i)) groupFilter = "";
+    if (!file) view.data.folds[fileKey(row().id, l.file.path)] = true;
+    visibleCache = undefined;
+    pos = Math.max(
+      0,
+      lines().findIndex((x) => matches(x, anchor(l))),
+    );
+    mark = -1;
+    continuation = 0;
+    diffScroll.centerNext = true;
+  }
+  function dismiss() {
+    overlay?.cancel();
+    overlay = undefined;
+    preview = "";
+  }
+  function choose(it?: Item) {
+    if (!it) return;
+    if (it.disabled) {
+      notice = it.disabled;
+      return;
+    }
+    dismiss();
+    it.run();
+  }
+  function picker(title: string, items: Item[], filter = false, index = 0) {
+    overlay = new Picker(title, items, filter, index, () => {
+      preview = "";
+    });
+  }
+  function savePref(p: Partial<Preferences>) {
+    const old = prefs.value,
+      a = anchor(lines()[pos]),
+      oldEditor = activeEditor();
+    prefs.save({ ...old, ...p });
+    if (p.layout !== undefined) side = p.layout === "split";
+    if (p.sidebar !== undefined) sidebar = p.sidebar;
+    if (old.foldContext !== prefs.value.foldContext) {
+      expanded.clear();
+      lineCache = undefined;
+    }
+    if (old.filesExpanded !== prefs.value.filesExpanded)
+      visibleCache = undefined;
+    if (old.explanations !== prefs.value.explanations)
+      expandedPear = prefs.value.explanations ? row()?.id : "";
+    if (
+      a &&
+      (old.foldContext !== prefs.value.foldContext ||
+        old.filesExpanded !== prefs.value.filesExpanded)
+    ) {
+      const n = lines().findIndex((l) => matches(l, a));
+      if (n < 0 && oldEditor) {
+        view.data.editors[editorKey(oldEditor)] = oldEditor;
+        mode = "review";
+        editorId = "";
+      }
+      pos =
+        n < 0
+          ? Math.max(
+              0,
+              lines().findIndex(
+                (l) => l.kind === "file" && l.file.path === a.path,
+              ),
+            )
+          : n;
+    }
+    if (
+      p.layout !== undefined ||
+      p.wrap !== undefined ||
+      p.numbers !== undefined
+    )
+      continuation = 0;
+    notice = "Preferences saved";
+  }
+  function settings(index = 1) {
+    overlay = settingsSelector(
+      prefs.value,
+      themes.find((t) => t.id === availableTheme())!.name,
+      () => activate("P"),
+      (delta, i) => {
+        savePref(delta);
+        settings(i);
+      },
+      () => {
+        const backup = prefs.error ? prefs.reset() : "";
+        savePref(defaults);
+        if (backup) notice = "Invalid config backed up: " + backup;
+        settings();
+      },
+      !!prefs.error,
+      index,
+    );
+  }
+  function reason(key: string) {
+    if (["F", "C", "E", "{", "}"].includes(key) && file)
+      return "Return from full-file inspection first";
+    if (key === "U" && !Object.values(view.data.editors).some((e) => e.text))
+      return "No unsent compositions";
+    if (
+      !row() &&
+      !["P", ",", "K", "D", "U", "q", "I", "d", "W", "#", "s", "G"].includes(
+        key,
+      )
+    )
+      return "No pear selected";
+    if (
+      busy &&
+      (key === "A" ||
+        (key === "?" && (detail || !(pendingGroup || chatPending))))
+    )
+      return "Wait for Pi";
+    if (key === "A" && !drafts().length) return "No saved edit requests";
+    if ((key === "?" || key === "A") && !connected) return "Pi disconnected";
+    if (
+      mode === "input" &&
+      ![
+        "P",
+        ",",
+        "W",
+        "#",
+        "d",
+        "s",
+        "K",
+        "D",
+        "q",
+        "I",
+        "C",
+        "E",
+        "F",
+      ].includes(key)
+    )
+      return "Finish or park the draft first";
+    if (
+      key === "y" &&
+      !(mode === "discussion"
+        ? notes()[menu]?.answer
+        : detail && lines()[pos]?.kind === "code")
+    )
+      return "Select code or an answered discussion";
+  }
+  const shortcut = (key: string) =>
+    [
+      key,
+      ...Object.entries(prefs.value.bindings)
+        .filter(([, v]) => v === key)
+        .map(([k]) => k),
+    ].join(" / ");
+  function openMenu(tab: string) {
+    dismiss();
+    if (tab === "Menu")
+      picker(
+        "Menu",
+        groups.map((label) => ({ label, run: () => openMenu(label) })),
+      );
+    else
+      picker(
+        tab,
+        actions
+          .filter((a) => a[0] === tab)
+          .map(([, label, key]) => ({
+            label:
+              `${label}  ${shortcut(key)}` +
+              ((
+                {
+                  d: ": " + prefs.value.layout,
+                  s: sidebar ? " ✓" : "",
+                  W: prefs.value.wrap ? " ✓" : "",
+                  "#": prefs.value.numbers ? " ✓" : "",
+                } as Record<string, string>
+              )[key] || ""),
+            disabled: reason(key),
+            run: () => activate(key),
+          })),
+      );
+    render();
+  }
+  function clipboard(text: string) {
+    const cmd =
+      process.platform === "darwin"
+        ? "pbcopy"
+        : process.env.WAYLAND_DISPLAY
+          ? "wl-copy"
+          : "xclip";
+    const proc = execFile(
+      cmd,
+      cmd === "xclip" ? ["-selection", "clipboard"] : [],
+      (err) => {
+        notice = err
+          ? `Clipboard unavailable (${cmd}); use terminal selection with Shift+drag`
+          : "Copied";
+        render();
+      },
+    );
+    proc.stdin?.on("error", () => {});
+    proc.stdin?.end(text);
+  }
+  function activate(key: string) {
+    const why = reason(key);
+    if (why) {
+      notice = why;
+      return;
+    }
+    const p = prefs.value;
+    if (key === "P") {
+      overlay = themeSelector(
+        themes,
+        availableTheme(),
+        (id) => {
+          preview = id;
+        },
+        (theme) => savePref({ theme }),
+      );
+    } else if (key === ",") settings();
+    else if (key === "d") {
+      savePref({ layout: side ? "unified" : "split" });
+      if (mode === "review" && !wide()) detail = true;
+    } else if (key === "W") savePref({ wrap: !p.wrap });
+    else if (key === "#") savePref({ numbers: !p.numbers });
+    else if (key === "s") {
+      if (mode === "review") {
+        handle("s", {}, true);
+        const value = sidebar;
+        sidebar = p.sidebar;
+        savePref({ sidebar: value });
+      } else savePref({ sidebar: !sidebar });
+    } else if (
+      key === "F" ||
+      key === "C" ||
+      key === "E" ||
+      key === "{" ||
+      key === "}"
+    ) {
+      const headers = rawLines().filter((l) => l.kind === "file");
+      if (key === "F")
+        picker(
+          "Files in this pear",
+          headers.map((l) => ({
+            label: `${l.file.path}  +${l.file.add} −${l.file.del}`,
+            run: () => fold([l.file.path], true, true),
+          })),
+          true,
+        );
+      else if (key === "{" || key === "}") {
+        const n =
+          headers.findIndex((l) => l.file.path === lines()[pos]?.file.path) +
+          (key === "}" ? 1 : -1);
+        if (headers[n]) fold([headers[n].file.path], true, true);
+        else notice = "No further file";
+      } else
+        fold(
+          headers.map((l) => l.file.path),
+          key === "E",
+        );
+    } else if (key === "[" || key === "]") {
+      const raw = rawLines(),
+        here = lines()[pos],
+        next = reviewJump(
+          rawLines,
+          idx,
+          r.rows.length,
+          raw.indexOf(here),
+          key === "]" ? 1 : -1,
+          !!file,
+        );
+      if (next) reveal(next.pear, rawLines(next.pear)[next.pos]);
+      else notice = "No further change";
+    } else if (key === "/" || key === "g") {
+      const grouping = key === "g";
+      const items: Item[] = [];
+      if (grouping) {
+        const paths = new Map(r.snap.regions.map((g) => [g.id, g.path]));
+        r.rows.forEach((s, i) => {
+          items.push({
+            label:
+              s.title +
+              " · " +
+              [...new Set(s.primary.map((id) => paths.get(id)))].join(", "),
+            run: () => {
+              mode = "review";
+              groupFilter = query;
+              idx = i;
+              pos = 0;
+              detail = false;
+              file = "";
+            },
+          });
+        });
+      } else
+        for (const i of file ? [idx] : r.rows.keys())
+          for (const l of rawLines(i))
+            if (l.kind === "code")
+              items.push({
+                label: `${l.file.path}:${l.number} ${l.text.slice(1)}`,
+                run: () => {
+                  search = query;
+                  reveal(i, l);
+                },
+              });
+      let query = "";
+      picker(
+        grouping ? "Filter pears (G clears)" : "Search captured diff",
+        items,
+        true,
+      );
+      const o = overlay!;
+      o.cancel = () => {
+        query = o.query;
+      };
+    } else if (key === "G") {
+      groupFilter = search = "";
+      notice = "Filters cleared";
+    } else if (key === "n" || key === "N") jumpMatch(key === "n");
+    else if (key === "Y" || key === "y") {
+      const ls = lines(),
+        l = ls[pos];
+      if (key === "Y" && l)
+        clipboard(l.file.path + (l.number ? ":" + l.number : ""));
+      else if (mode === "discussion") clipboard(notes()[menu].answer!);
+      else
+        clipboard(
+          ls
+            .slice(
+              Math.min(mark < 0 ? pos : mark, pos),
+              Math.max(mark, pos) + 1,
+            )
+            .filter((l) => l.kind === "code")
+            .map((l) => l.text.slice(1))
+            .join("\n"),
+        );
+    } else if (key === "U")
+      picker(
+        "Unsent compositions",
+        Object.values(view.data.editors)
+          .filter((e) => e.text)
+          .map((e) => ({
+            label: `${e.ask ? "Ask" : "Edit"} · ${e.anchor?.path || "whole pear"} · ${e.revision.slice(0, 8)} · ${e.text}`,
+            run: () => {
+              const i = r.rows.findIndex((s) => s.id === e.pear);
+              if (i >= 0 && e.revision === r.snap.revision) {
+                idx = i;
+                file = e.file;
+                if (!file && e.anchor)
+                  setFilesOpen(view.data.folds, e.pear, [e.anchor.path], true);
+                visibleCache = undefined;
+                if (resume(e)) return;
+              }
+              picker(
+                "Earlier draft · original revision " + e.revision.slice(0, 8),
+                [
+                  { label: "Copy original text", run: () => clipboard(e.text) },
+                  ...wrapTextWithAnsi(
+                    clean(e.text),
+                    Math.max(4, out.columns - 6),
+                  ).map((label) => ({ label, run: () => {} })),
+                ],
+              );
+            },
+          })),
+        true,
+      );
+    else if (key === "K")
+      picker("Keybindings", [
+        ...actions.map(([g, l, k]) => ({
+          label: `${shortcut(k)}  ${g} · ${l}`,
+          run: () => activate(k),
+          disabled: reason(k),
+        })),
+        ...[
+          "F10 · Menu (including while typing)",
+          "Enter/Tab · Focus diff; Enter toggles file header",
+          "j/k · Move; ←/→ · Select side",
+          "v · Mark range; c · Compose edit request",
+          "f · Inspect whole file; e · Fold context",
+          "b · Comparison; r · Refresh",
+          "z · Explanation or thread; T · All discussion",
+          "Ctrl+S · Send Ask / save edit draft",
+        ].map((label) => ({ label, run: () => {} })),
+      ]);
+    else if (key === "D")
+      picker(
+        "About / Diagnostics",
+        [
+          `Pear ${JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version} · Pi ${hostVersion || "(version unavailable)"}`,
+          r.snap.comparison,
+          "Config: " + prefs.file,
+          "State: " + r.store.file,
+        ]
+          .flatMap((s) =>
+            wrapTextWithAnsi(clean(s), Math.max(5, (out.columns || 80) - 4)),
+          )
+          .map((label) => ({ label, run: () => {} })),
+      );
+    else if (key === "I") void connection(true);
+    else if (key === "q") close();
+    else {
+      if (!["review", "input"].includes(mode)) mode = "review";
+      handle(key, {}, true);
+    }
+  }
+  type Match = { pear: number; index: number; line: DiffLine };
+  let matchCache:
+    | { rows: typeof r.rows; file: string; search: string; matches: Match[] }
+    | undefined;
+  function jumpMatch(forward: boolean) {
+    if (!search) {
+      notice = "Use / to search first";
+      return;
+    }
+    if (
+      matchCache?.rows !== r.rows ||
+      matchCache.file !== file ||
+      matchCache.search !== search
+    ) {
+      const matches: Match[] = [],
+        q = search.toLowerCase();
+      for (const pear of file ? [idx] : r.rows.keys())
+        rawLines(pear).forEach((line, index) => {
+          if (
+            line.kind === "code" &&
+            `${line.file.path}:${line.number} ${line.text.slice(1)}`
+              .toLowerCase()
+              .includes(q)
+          )
+            matches.push({ pear, index, line });
+        });
+      matchCache = { rows: r.rows, file, search, matches };
+    }
+    const found = matchCache.matches,
+      i = rawLines().indexOf(lines()[pos]);
+    const next = forward
+      ? (found.find((m) => m.pear > idx || (m.pear === idx && m.index > i)) ??
+        found[0])
+      : (found.findLast(
+          (m) => m.pear < idx || (m.pear === idx && m.index < i),
+        ) ?? found.at(-1));
+    if (next) reveal(next.pear, next.line);
+    else notice = "No matches in this view";
+  }
+  let probing = false;
+  async function connection(report = false) {
+    if (probing) return;
+    probing = true;
+    const old = connected + operation;
+    try {
+      const hello = await request(path, { kind: "hello" });
+      connected = true;
+      operation = hello.operation || "ready";
+      if (report) notice = "Pi connected · " + operation;
+    } catch {
+      connected = false;
+      operation = "disconnected";
+      if (report) notice = "Pi disconnected; requests are not replayed";
+    } finally {
+      probing = false;
+      if (report || old !== connected + operation) render();
+    }
+  }
+  let refreshing = false;
+  async function refreshAtCursor() {
+    park();
+    const section = row()?.id,
+      code = anchor(lines()[pos]),
+      selection = anchor(lines()[mark]);
+    refreshing = true;
+    try {
+      await r.refresh();
+    } finally {
+      refreshing = false;
+      const i = r.rows.findIndex((s) => s.id === section);
+      idx = i < 0 ? 0 : i;
+      if (i < 0) {
+        file = "";
+        detail = false;
+      }
+      const ls = lines();
+      pos = Math.max(
+        0,
+        ls.findIndex((l) => matches(l, code)),
+      );
+      mark = ls.findIndex((l) => matches(l, selection));
+      continuation = 0;
+      diffScroll.centerNext = true;
+      schedule();
+    }
+  }
   function reset() {
-    idx = pos = 0;
+    idx = pos = continuation = 0;
     file = "";
     mark = -1;
     detail = false;
+    expanded.clear();
+    groupCards.clear();
+    expandedPear = "";
+    explanationOffset = 0;
     mode = "review";
   }
+  let closeFailed = false;
   function close() {
     if (ended) return;
+    try {
+      persist();
+    } catch (e) {
+      notice = `Not saved: ${e}. Ctrl+C again to close without saving`;
+      if (!closeFailed) {
+        closeFailed = true;
+        render();
+        return;
+      }
+    }
     ended = true;
     input.setRawMode(false);
     out.write("\x1b[0m\x1b[?25h\x1b[?1049l");
+    out.write(
+      "\x1b[?1000l\x1b[?1006l" +
+        (busy.includes("applying")
+          ? "Authorized Apply may continue in Pi. Check the transcript.\n"
+          : ""),
+    );
     process.exit(0);
   }
   input.setRawMode(true);
   input.resume();
-  emitKeypressEvents(input);
-  out.write("\x1b[?1049h\x1b[?25l");
+  out.write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h");
   process.once("SIGTERM", close);
   process.once("SIGHUP", close);
   process.once("SIGINT", close);
   process.on("exit", () => {
     if (!ended) {
       input.setRawMode(false);
-      out.write("\x1b[0m\x1b[?25h\x1b[?1049l");
+      out.write("\x1b[?1000l\x1b[?1006l\x1b[0m\x1b[?25h\x1b[?1049l");
     }
   });
   out.on("resize", render);
-  input.on("keypress", (ch: string, key: Key) => {
+  function handle(ch: string, key: Key, fromAction = false) {
     try {
       if (key.ctrl && key.name === "c") return close();
+      if (!fromAction) {
+        if (key.name === "f10") {
+          if (overlay) dismiss();
+          else openMenu("Menu");
+          return;
+        }
+        const tab = groups.findIndex((g) => g === overlay?.title);
+        if (tab >= 0 && (key.name === "left" || key.name === "right")) {
+          openMenu(
+            groups[
+              (tab + (key.name === "right" ? 1 : -1) + groups.length) %
+                groups.length
+            ],
+          );
+          return;
+        }
+        if (overlay) {
+          if (key.name === "escape") dismiss();
+          else if (key.name === "return")
+            choose(overlay.visible[overlay.index]);
+          else overlay.key(ch, key);
+          return;
+        }
+        if (
+          mode === "review" &&
+          key.meta &&
+          key.name &&
+          prefs.value.bindings["alt+" + key.name]
+        ) {
+          activate(prefs.value.bindings["alt+" + key.name]);
+          return;
+        }
+        if (
+          mode === "review" &&
+          !key.ctrl &&
+          !key.meta &&
+          actions.some((a) => a[2] === ch)
+        ) {
+          activate(ch);
+          return;
+        }
+        if (mode === "discussion" && ch === "y") {
+          activate(ch);
+          return;
+        }
+      }
       const esc = key.name === "escape",
         enter = key.name === "return",
         down = key.name === "down" || ch === "j",
         up = key.name === "up" || ch === "k";
+      const angleStep = ch === "<" ? -1 : ch === ">" ? 1 : 0;
+      // In an editor, reserve angle keys only for reading an existing thread
+      // with an empty follow-up. Comparisons and markup stay literal in drafts.
+      let pageStep =
+        key.name === "pageup" ? -1 : key.name === "pagedown" ? 1 : 0;
+      if (angleStep) {
+        const emptyFollowUp =
+          ask &&
+          !entry &&
+          (detail
+            ? !!chatThread
+            : r.data.comments.some((n) => n.thread === groupThread()));
+        if (mode !== "input" || emptyFollowUp) pageStep = angleStep;
+      }
       if (mode === "input") {
-        if (esc) mode = "review";
-        else if (enter && entry.trim() && composing) {
-          const n = r.add(composing, entry.trim(), !ask, target);
+        const original = activeEditor();
+        const oldId = original && editorKey(original);
+        const group = ask && !detail ? groupCard(true) : undefined;
+        if (
+          group &&
+          (esc || (ch === "z" && !entry) || (key.ctrl && key.name === "z"))
+        ) {
+          group.folded = true;
+          group.text = esc ? "" : entry;
+          group.caret = esc ? 0 : caret;
+          if (esc && !r.data.comments.some((n) => n.thread === groupThread()))
+            groupCards.delete(groupThread());
           mode = "review";
-          mark = -1;
-          if (ask)
+        } else if (group && pageStep) {
+          group.offset = Math.max(0, group.offset + pageStep * group.page);
+        } else if (esc) {
+          if (detail && ask && chatThread && composing) {
+            const l = lines()[pos];
+            if (l)
+              pin = {
+                thread: chatThread,
+                section: row().id,
+                revision: r.snap.revision,
+                region: l.reg.id,
+                number: l.number,
+                kind: l.kind,
+                continuation,
+                text: entry,
+                caret,
+                folded: chatFolded,
+                offset: chatOffset,
+              };
+          }
+          mode = "review";
+        } else if (
+          ask &&
+          detail &&
+          ((ch === "z" && (!entry || chatFolded)) ||
+            (key.ctrl && key.name === "z"))
+        )
+          chatFolded = !chatFolded;
+        else if (ask && detail && chatFolded) return;
+        else if (ask && detail && pageStep)
+          chatOffset = Math.max(0, chatOffset - pageStep * 3);
+        else if (
+          ((enter && !detail && !ask) || (key.ctrl && key.name === "s")) &&
+          entry.trim() &&
+          composing
+        ) {
+          if (busy) return; // Keep the follow-up text while the current turn is in flight.
+          const inlineAsk = ask && detail;
+          const n = r.add(
+            composing,
+            entry.trim(),
+            !ask,
+            target,
+            group ? groupThread() : inlineAsk ? chatThread : undefined,
+          );
+          if (group) {
+            mode = "review";
+            pendingGroup = n.thread;
+            group.offset = -1;
+            group.text = group.error = notice = "";
+            group.caret = 0;
             void task("Pi is answering · browse while waiting", async () => {
-              await r.submit([n], false);
-              notice = `Reply on ${n.title} · t to read`;
+              try {
+                await r.submit([n], false);
+                notice = "Answer complete";
+              } catch (e) {
+                group.error = notice = String(e);
+              } finally {
+                pendingGroup = "";
+              }
             });
-          else notice = "Draft saved · A to preview and apply";
+          } else if (inlineAsk) {
+            chatThread = n.thread;
+            chatPending = n.id;
+            chatOffset = 0;
+            chatError = "";
+            entry = "";
+            caret = 0;
+            notice = "";
+            void task("Pi is answering…", async () => {
+              try {
+                await r.submit([n], false);
+                notice = "Answer complete";
+              } catch (e) {
+                chatError = notice = "Failed: " + String(e);
+              } finally {
+                chatPending = "";
+              }
+            });
+          } else {
+            mode = "review";
+            mark = -1;
+            notice = "Draft saved · A to preview and apply";
+          }
+        } else if (detail || group) {
+          const previous =
+            caret - (Array.from(entry.slice(0, caret)).pop()?.length ?? 0);
+          const next = caret + (Array.from(entry.slice(caret))[0]?.length ?? 0);
+          if (key.name === "left") caret = previous;
+          else if (key.name === "right") caret = next;
+          else if (key.name === "backspace") {
+            entry = entry.slice(0, previous) + entry.slice(caret);
+            caret = previous;
+          } else if (key.name === "delete")
+            entry = entry.slice(0, caret) + entry.slice(next);
+          else if (key.name === "home")
+            caret = entry.slice(0, caret).lastIndexOf("\n") + 1;
+          else if (key.name === "end") {
+            const end = entry.indexOf("\n", caret);
+            caret = end < 0 ? entry.length : end;
+          } else if (
+            !key.ctrl &&
+            !key.meta &&
+            (enter || (ch && !ch.includes("\x1b")))
+          ) {
+            const inserted = (enter ? "\n" : clean(ch)).slice(
+              0,
+              6000 - entry.length,
+            );
+            entry = entry.slice(0, caret) + inserted + entry.slice(caret);
+            caret += inserted.length;
+          }
         } else if (key.name === "backspace")
           entry = Array.from(entry).slice(0, -1).join("");
         else if (ch && !key.ctrl && !key.meta && entry.length < 6000)
           entry += clean(ch);
+        if (
+          oldId &&
+          (mode !== "input" || (key.ctrl && key.name === "s" && !entry))
+        ) {
+          if (group && !esc && group.text && original)
+            view.data.editors[oldId] = original;
+          else delete view.data.editors[oldId];
+          editorId = "";
+        }
       } else if (mode === "drafts") {
         const ds = drafts(),
           n = ds[menu];
@@ -334,12 +1733,31 @@ async function run(path: string) {
               notice = r.snap.base
                 ? "Addressed · b → Working tree to inspect fixes"
                 : "Addressed · t to review reply";
-              await r.refresh();
+              await refreshAtCursor();
             },
           );
         }
       } else if (mode === "discussion") {
-        if (esc) mode = "review";
+        if (enter) {
+          const n = notes()[menu],
+            i = n
+              ? r.rows.findIndex((s) => s.id === destination(n, r.rows))
+              : -1;
+          if (i >= 0 && n.revision === r.snap.revision) {
+            file = "";
+            const dest = rawLines(i).find(
+              (l) =>
+                l.reg.id === n.target?.region && l.number === n.target.start,
+            );
+            mode = "review";
+            if (dest) reveal(i, dest);
+            else {
+              idx = i;
+              detail = false;
+              pos = 0;
+            }
+          } else notice = "Earlier discussion: no current destination";
+        } else if (esc) mode = "review";
         else if (up || down) scroll += down ? 1 : -1;
         else if (ch === "[" || ch === "]") {
           menu += ch === "]" ? 1 : -1;
@@ -360,62 +1778,184 @@ async function run(path: string) {
         if (esc) mode = "review";
         else if (up || down) menu = clamp(menu + (down ? 1 : -1), refs.length);
         else if (enter) {
+          persist();
           const base = refs[menu];
           mode = "review";
           void task("Opening comparison…", async () => {
-            r = await load(base);
+            const next = await load(base),
+              nextView = viewState(next.store.file);
+            ready = false;
+            r = next;
+            view = nextView;
+            groupFilter = search = editorId = "";
+            pin = undefined;
+            backAnchor = undefined;
             reset();
-            await r.refresh();
+            try {
+              await r.refresh();
+              restoreView();
+            } finally {
+              ready = true;
+            }
           });
         }
-      } else if (ch === "q") close();
-      else if (esc && file) {
+      } else if (ch === "s") {
+        if (file) {
+          file = "";
+          pos = back;
+          continuation = backContinuation;
+          sidebar = true;
+          detail = false;
+        } else if (wide()) {
+          sidebar = !sidebar;
+          detail = !sidebar;
+        } else {
+          const wasList = sidebar && !detail;
+          sidebar = !wasList;
+          detail = wasList;
+        }
+        mark = -1;
+      } else if (esc && file) {
         file = "";
         pos = back;
+        continuation = backContinuation;
         mark = -1;
+      } else if (
+        ch === "z" &&
+        detail &&
+        pin?.section === row()?.id &&
+        pin &&
+        pin.revision === r.snap.revision &&
+        lines()[pos]?.reg.id === pin.region &&
+        lines()[pos]?.number === pin.number &&
+        lines()[pos]?.kind === pin.kind
+      ) {
+        pin.folded = !pin.folded;
+      } else if (!detail && row() && (ch === "z" || esc) && groupCard()) {
+        const card = groupCard()!;
+        if (ch === "z" && card.folded) focusGroup();
+        else card.folded = true;
+      } else if (!detail && pageStep && groupCard()?.folded === false) {
+        const card = groupCard()!;
+        card.offset = Math.max(0, card.offset + pageStep * card.page);
+      } else if (ch === "z" && !file && row()) {
+        expandedPear = expandedPear === row().id ? "" : row().id;
+        explanationOffset = 0;
+        if (!wide()) detail = true;
+      } else if (
+        !file &&
+        expandedPear === row()?.id &&
+        explanationLimit &&
+        pageStep
+      ) {
+        explanationOffset = Math.max(
+          0,
+          Math.min(
+            explanationLimit,
+            explanationOffset + pageStep * explanationPage,
+          ),
+        );
+      } else if (enter && detail && !file && lines()[pos]?.kind === "file") {
+        toggleFile(lines()[pos].file.path);
       } else if (esc || key.name === "tab" || enter) {
         detail = esc ? false : !detail;
         mark = -1;
-        if (!detail) file = "";
+        if (!detail) {
+          file = "";
+          // Temporarily reveal the list to allow navigation even with a hidden sidebar.
+          sidebar = true;
+        } else sidebar = prefs.value.sidebar;
       } else if (
-        up ||
-        down ||
-        key.name === "pagedown" ||
-        key.name === "pageup"
+        detail &&
+        side &&
+        paneWidth >= 48 &&
+        (key.name === "left" || key.name === "right")
       ) {
-        const d = down ? 1 : up ? -1 : key.name === "pagedown" ? 12 : -12;
-        if (detail) pos = clamp(pos + d, lines().length);
-        else {
-          idx = clamp(idx + d, r.rows.length);
-          pos = 0;
+        const next = projection(lines(), paneWidth, true).move(
+          pos,
+          continuation,
+          0,
+          key.name === "left" ? -1 : 1,
+        );
+        pos = next.pos;
+        continuation = next.k;
+      } else if (up || down || pageStep) {
+        const d = down ? 1 : up ? -1 : pageStep * 12;
+        if (detail) {
+          const next = projection(lines(), paneWidth, side).move(
+            pos,
+            continuation,
+            d,
+          );
+          pos = next.pos;
+          continuation = next.k;
+        } else {
+          const allowed = filteredPears();
+          const next =
+            allowed[clamp(allowed.indexOf(idx) + d, allowed.length)] ?? idx;
+          if (next !== idx) {
+            expandedPear = prefs.value.explanations ? r.rows[next].id : "";
+            explanationOffset = 0;
+          }
+          idx = next;
+          pos = continuation = 0;
         }
       } else if (ch === "v" && detail) {
         mark = mark === pos ? -1 : pos;
+      } else if (ch === "e" && detail && file) {
+        const ls = lines(),
+          sel = ls[pos];
+        if (sel?.kind === "fold" || sel?.kind === "unchanged") {
+          const fold = ls.findIndex(
+            (l) => l.kind === "fold" && l.reg.id === sel.reg.id,
+          );
+          if (expanded.has(sel.reg.id)) expanded.delete(sel.reg.id);
+          else expanded.add(sel.reg.id);
+          lineCache = undefined;
+          pos = fold;
+          continuation = 0;
+          mark = -1;
+        }
       } else if (ch === "f" && detail && !file) {
         const sel = lines()[pos];
         if (sel) {
+          backAnchor = anchor(sel);
           file = sel.reg.path;
           back = pos;
+          backContinuation = continuation;
+          continuation = 0;
           pos = Math.max(
             0,
             lines().findIndex(
               (l) =>
-                l.reg.id === sel.reg.id &&
+                (sel.kind === "file" || sel.kind === "gap"
+                  ? l.kind === "file" && l.file.path === sel.file.path
+                  : l.kind === sel.kind && l.reg.id === sel.reg.id) &&
                 l.number === sel.number &&
-                l.text === sel.text,
+                (sel.kind === "gap" || l.text === sel.text),
             ),
           );
           mark = -1;
         }
+      } else if (
+        ch === "?" &&
+        !detail &&
+        row() &&
+        (!busy || pendingGroup || chatPending)
+      ) {
+        focusGroup();
+        const e = activeEditor();
+        if (e) resume(view.data.editors[editorKey(e)]);
       } else if ((ch === "?" || ch === "c") && row() && !busy) {
         ask = ch === "?";
         entry = "";
+        caret = 0;
         target = undefined;
         composing = row();
-        if (!ask && detail) {
+        if (detail && (!ask || mark >= 0 || lines()[pos]?.kind === "code")) {
           const ls = lines(),
             sel = ls[pos];
-          if (!sel?.number)
+          if (sel?.kind !== "code")
             throw Error(
               "Select a numbered diff line, or draft on the pear from the list.",
             );
@@ -423,7 +1963,7 @@ async function run(path: string) {
             Math.min(pos, mark < 0 ? pos : mark),
             Math.max(pos, mark) + 1,
           );
-          if (s.some((l) => l.reg !== sel.reg || !l.number))
+          if (s.some((l) => l.reg !== sel.reg || l.kind !== "code"))
             throw Error("Select lines within one hunk.");
           composing = r.rows[sel.owner] || row();
           target = {
@@ -437,7 +1977,41 @@ async function run(path: string) {
               .slice(0, 8000),
           };
         }
+        chatFolded = false;
+        chatThread = undefined;
+        chatOffset = 0;
+        chatError = "";
+        if (ask && detail) {
+          const l = lines()[pos];
+          if (!target && l?.number) {
+            target = {
+              path: l.reg.path,
+              region: l.reg.id,
+              start: l.number,
+              end: l.number,
+              excerpt: l.text.slice(0, 8000),
+            };
+          }
+          chatThread = r.data.comments.findLast(
+            (n) =>
+              n.kind === "Question" &&
+              n.thread !== groupThread() &&
+              n.section === composing!.id &&
+              n.revision === r.snap.revision &&
+              n.target?.region === target?.region &&
+              n.target?.start === target?.start &&
+              n.target?.end === target?.end,
+          )?.thread;
+          if (pin && chatThread === pin.thread) {
+            entry = pin.text;
+            caret = pin.caret;
+            chatOffset = pin.offset;
+            pin = undefined;
+          }
+        }
         mode = "input";
+        const e = activeEditor();
+        if (e) resume(view.data.editors[editorKey(e)]);
       } else if (ch === "A" && !busy) {
         mode = "drafts";
         menu = 0;
@@ -449,7 +2023,7 @@ async function run(path: string) {
         scroll = 0;
       } else if (ch === "r" && !busy)
         void task("Grouping changes with Pi…", async () => {
-          await r.refresh();
+          await refreshAtCursor();
           notice = "Refreshed";
         });
       else if (ch === "b" && !busy)
@@ -458,13 +2032,40 @@ async function run(path: string) {
           menu = 0;
           mode = "bases";
         });
-      render();
     } catch (e) {
       notice = String(e);
+    } finally {
+      schedule();
       render();
     }
+  }
+  const keyStream = new PassThrough();
+  emitKeypressEvents(keyStream);
+  keyStream.on("keypress", handle);
+  input.setEncoding("utf8");
+  input.on(
+    "data",
+    terminalInput(
+      (s) => keyStream.write(s),
+      (x, y) => {
+        try {
+          const item = hits.findLast((i) => i.y === y && x >= i.x && x < i.end);
+          item?.click();
+        } catch (e) {
+          notice = String(e);
+        } finally {
+          schedule();
+          render();
+        }
+      },
+    ),
+  );
+  await task("Grouping changes with your Pi session…", async () => {
+    await r.refresh();
+    restoreView();
   });
-  await task("Grouping changes with your Pi session…", () => r.refresh());
+  ready = true;
+  setInterval(() => void connection(), 4000).unref();
 }
 const path = process.argv[2] === "--connect" && process.argv[3];
 if (!path || !input.isTTY || !out.isTTY) {

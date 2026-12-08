@@ -79,8 +79,20 @@ export class PaneReview {
     this.data.analysisSession = this.session;
     this.store.save();
   }
-  add(row: Section, text: string, edit: boolean, target?: Note["target"]) {
-    const n = draft(this.snap, row, text, edit ? "Edit request" : "Question");
+  add(
+    row: Section,
+    text: string,
+    edit: boolean,
+    target?: Note["target"],
+    thread?: string,
+  ) {
+    const n = draft(
+      this.snap,
+      row,
+      text,
+      edit ? "Edit request" : "Question",
+      thread,
+    );
     n.target = target;
     this.data.comments.push(n);
     this.store.save();
@@ -109,6 +121,15 @@ export class PaneReview {
         evidence: n.evidence,
         target: n.target,
         request: n.text,
+        history: edit
+          ? undefined
+          : this.data.comments
+              .filter((p) => p.thread === n.thread && p.id !== n.id && p.answer)
+              .slice(-6)
+              .map((p) => ({
+                question: p.text.slice(0, 2000),
+                answer: p.answer!.slice(0, 4000),
+              })),
       }));
       const { result } = await this.send({
         kind: edit ? "apply" : "ask",
@@ -128,30 +149,4 @@ export class PaneReview {
       this.store.save();
     }
   }
-}
-export type DiffLine = {
-  text: string;
-  number: string;
-  reg: Region;
-  owner: number;
-};
-export function diffLines(regions: Region[], rows: Section[]): DiffLine[] {
-  return regions.flatMap((reg) => {
-    const m = /@@ -(\d+),\d+ \+(\d+),\d+ @@$/.exec(reg.label);
-    let old = Number(m?.[1]),
-      next = Number(m?.[2]);
-    const owner = rows.findIndex((r) => r.primary.includes(reg.id));
-    return [
-      { text: reg.label, number: "", reg, owner },
-      ...reg.patch.split("\n").map((text) => {
-        let number = "";
-        if (m && !text.startsWith("\\")) {
-          number = text.startsWith("-") ? "−" + old : String(next);
-          if (!text.startsWith("+")) old++;
-          if (!text.startsWith("-")) next++;
-        }
-        return { text, number, reg, owner };
-      }),
-    ];
-  });
 }

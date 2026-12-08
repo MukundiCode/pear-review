@@ -41,6 +41,7 @@ export interface Region {
   patch: string;
   unsupported?: boolean;
   context?: boolean;
+  oldTotal?: number;
 }
 export interface Snapshot {
   root: string;
@@ -218,6 +219,7 @@ export async function capture(cwd: string, base = ""): Promise<Snapshot> {
       continue;
     signatures.push([path, old, status, am, bm, before.sig, after.sig]);
     const label = `${status} ${old === path ? path : `${old} → ${path}`}`;
+    let oldTotal: number | undefined;
     const region = (patch: string, where: string, unsupported = false) =>
       regions.push({
         id: hash(JSON.stringify([path, old, where, patch])).slice(0, 20),
@@ -225,6 +227,7 @@ export async function capture(cwd: string, base = ""): Promise<Snapshot> {
         label: `${label}${where ? " " + where : ""}`,
         patch,
         unsupported,
+        oldTotal,
       });
     const reason =
       before.skip ||
@@ -236,6 +239,7 @@ export async function capture(cwd: string, base = ""): Promise<Snapshot> {
     }
     const x = before.text!,
       y = after.text!;
+    oldTotal = (x.match(/\n/g)?.length ?? 0) + Number(!!x && !x.endsWith('\n'));
     budget -= x.length + y.length;
     files.set(path, after.sig === "absent" ? x : y);
     const patch = structuredPatch(old, path, x, y, undefined, undefined, {

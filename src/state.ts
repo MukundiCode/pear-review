@@ -1,15 +1,7 @@
 import { randomUUID } from "node:crypto";
-import {
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-  realpathSync,
-  existsSync,
-  unlinkSync,
-} from "node:fs";
+import { atomicFile, outside } from './storage.ts';
 import { homedir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { hash, type Snapshot } from "./git.ts";
@@ -37,6 +29,7 @@ const Comment = Type.Object({
   text: S,
   batch: optional,
   answer: optional,
+  unread: Type.Optional(Type.Boolean()),
 });
 const Batch = Type.Object({
   id: S,
@@ -75,19 +68,12 @@ export function openState(s: Snapshot) {
       )
   );
   // Check the resolved ancestor before making any directories inside the reviewed tree.
-  let parent = dir;
-  while (!existsSync(parent)) parent = resolve(parent, "..");
-  const canonical = realpathSync(parent) + dir.slice(parent.length);
-  if (canonical === s.root || canonical.startsWith(s.root + sep))
-    throw Error(
-      "Review state directory must be outside the repository. Set PEAR_REVIEW_STATE_DIR."
-    );
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  outside(dir, s.root);
   const file = join(
     dir,
     hash(JSON.stringify([s.root, s.branch, s.base])) + ".json"
   );
-  let last = existsSync(file) ? readFileSync(file, "utf8") : undefined;
+  const disk = atomicFile(file), last = disk.raw;
   const data: Review =
     last === undefined
       ? {
@@ -116,24 +102,7 @@ export function openState(s: Snapshot) {
     file,
     data,
     save() {
-      const lock = file + ".lock",
-        tmp = file + "." + randomUUID();
-      writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
-      try {
-        if (
-          (existsSync(file) ? readFileSync(file, "utf8") : undefined) !== last
-        )
-          throw Error(
-            `State changed in another Pi session. Reopen before continuing: ${file}`
-          );
-        const next = JSON.stringify(data);
-        writeFileSync(tmp, next, { flag: "wx", mode: 0o600 });
-        renameSync(tmp, file);
-        last = next;
-      } finally {
-        if (existsSync(tmp)) unlinkSync(tmp);
-        unlinkSync(lock);
-      }
+      disk.write(JSON.stringify(data));
     },
   };
 }
@@ -202,6 +171,7 @@ export function answer(r: Review, batch: string, id: string, text: string) {
     throw Error("Unknown or inactive batch/comment pair.");
   if (n.answer && n.answer !== text) throw Error("Already answered.");
   if (!text.trim()) throw Error("Empty answer.");
+  if (!n.answer) n.unread = true;
   n.answer = text;
   b.status = "running";
 }

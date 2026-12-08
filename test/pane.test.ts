@@ -9,11 +9,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createServer, type Socket } from "node:net";
+import { stripVTControlCharacters } from "node:util";
+import { setTimeout as wait } from "node:timers/promises";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { connector } from "../src/connector.ts";
-import { request } from "../src/wire.ts";
-import { PaneReview, diffLines } from "../src/pane-review.ts";
+import { receive, request } from "../src/wire.ts";
+import { PaneReview } from "../src/pane-review.ts";
+import { diffLines } from "../src/diff-pane.ts";
 import { capture } from "../src/git.ts";
 
 test("a private pane connection uses the launching session for grouping, scoped questions and selected edits", async (t) => {
@@ -69,6 +73,12 @@ test("a private pane connection uses the launching session for grouping, scoped 
       assert.equal(!!blocked, !edit);
       let result = "It is two.";
       if (m.content.includes("Pear Review group")) result = JSON.stringify(a);
+      if (m.content.includes('"request":"Why?"'))
+        assert.ok(
+          m.content.includes(
+            '"history":[{"question":"What value?","answer":"It is two."}]',
+          ),
+        );
       if (edit) {
         const ns = JSON.parse(m.content.split("\n").at(-1));
         assert.equal(ns.length, 1);
@@ -100,6 +110,10 @@ test("a private pane connection uses the launching session for grouping, scoped 
   await r.submit([n], false);
   assert.equal(n.answer, "It is two.");
   assert.equal(keep.batch, undefined);
+  const follow = r.add(row, "Why?", false, undefined, n.thread);
+  await r.submit([follow], false);
+  assert.equal(follow.thread, n.thread);
+  assert.equal(follow.answer, "It is two.");
   const change = r.add(row, "Set to three", true, {
     path: g.path,
     region: g.id,
@@ -113,5 +127,134 @@ test("a private pane connection uses the launching session for grouping, scoped 
   await assert.rejects(r.submit([keep], true), /Stale/);
   idle = false;
   await assert.rejects(request(path, { kind: "ask", prompt: "?" }), /busy/);
-  assert.equal(calls, 3);
+  assert.equal(calls, 4);
 });
+
+for (const cols of [80, 140])
+  test(`whole-pear Ask stays in place and returns focus to the list (${cols} columns)`, async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "pear-ask-"));
+    const cwd = join(root, "work"),
+      sock = join(root, "pi.sock");
+    mkdirSync(cwd);
+    execFileSync("git", ["init", "-q"], { cwd });
+    writeFileSync(join(cwd, "alpha.txt"), "a\n");
+    writeFileSync(join(cwd, "beta.txt"), "b\n");
+    const { regions } = await capture(cwd);
+    let pending: Socket | undefined, payload: any;
+    const server = createServer(async (socket) => {
+      const msg = await receive(socket);
+      if (msg.kind === "ask") {
+        pending = socket;
+        payload = JSON.parse(msg.prompt.split("\n").at(-1))[0];
+        return;
+      }
+      const result = JSON.stringify({
+        summary: "Two pears",
+        sections: regions.map((g) => ({
+          title: g.path,
+          primary: [g.id],
+          related: [],
+          links: [],
+          before: "Missing",
+          after: "Present",
+          rationale: "Fixture",
+          tests: "None",
+          question: "",
+        })),
+      });
+      socket.end(
+        JSON.stringify(
+          msg.kind === "hello" ? { cwd, session: "fixture" } : { result },
+        ) + "\n",
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(sock, resolve));
+    // Exercise the real keypress handler and renderer without a model or a platform-specific PTY.
+    const tty = `Object.assign(process.stdin,{isTTY:true,setRawMode(){}});Object.assign(process.stdout,{isTTY:true,columns:${cols},rows:20});`;
+    const pane = spawn(
+      process.execPath,
+      [
+        "--import",
+        "data:text/javascript," + encodeURIComponent(tty),
+        "src/pane.ts",
+        "--connect",
+        sock,
+      ],
+      {
+        env: {
+          ...process.env,
+          NO_COLOR: "1",
+          XDG_CONFIG_HOME: join(root,'config'),
+          PEAR_REVIEW_STATE_DIR: join(root, "state"),
+        },
+      },
+    );
+    t.after(async () => {
+      const exited=new Promise(resolve=>pane.once('exit',resolve));
+      if(pane.exitCode===null && pane.signalCode===null){pane.kill();await exited;}
+      pending?.destroy();
+      server.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    let raw = "",
+      error = "";
+    pane.stdout.setEncoding("utf8").on("data", (chunk) => {
+      raw = (raw + chunk).split("\x1b[H").at(-1)!;
+    });
+    pane.stderr.on("data", (chunk) => {
+      error += chunk;
+    });
+    const frame = async (pattern: RegExp) => {
+      for (let i = 0; i < 500; i++) {
+        const text = stripVTControlCharacters(raw);
+        if (pattern.test(text)) return text;
+        if (pane.exitCode !== null) break;
+        await wait(10);
+      }
+      assert.fail(`Missing ${pattern}: ${error}\n${raw}`);
+    };
+    const key = (s: string) => pane.stdin.write(s);
+    await frame(/2 pears · 0 drafts/);
+    key("?Why?\rExplain.");
+    const composer = await frame(/Explain\./);
+    assert.match(composer, /Ask this pear · whole group · read-only/);
+    assert.match(composer, /2\. beta/);
+    assert.match(composer.slice(composer.indexOf("Explain.")), /alpha\.txt/);
+    key("\x13z");
+    await frame(/Ask this pear · ◐ Pi is answering…/);
+    key("j");
+    const away = await frame(/› .*2\. beta/);
+    assert.doesNotMatch(away, /Ask this pear/);
+    assert.match(away, /1\. alpha.*◐/);
+    for (let i = 0; i < 500 && !pending; i++) await wait(10);
+    assert.ok(pending);
+    assert.equal(payload.request, "Why?\nExplain.");
+    assert.equal(payload.target, undefined);
+    const answer = Array.from({ length: 25 }, (_, i) => `reason ${i + 1}`).join(
+      "\n",
+    );
+    pending.end(JSON.stringify({ result: answer }) + "\n");
+    await frame(/1\. alpha.*✦1/);
+    key("k");
+    await frame(/Ask this pear · ✦1 answer ready/);
+    key("z");
+    const expanded = await frame(/↕ lines 1–[1-7] of 27/);
+    const page = Number(expanded.match(/↕ lines 1–(\d+)/)![1]);
+    assert.match(expanded.slice(expanded.indexOf("Follow-up…")), /alpha\.txt/);
+    key(">");
+    await frame(new RegExp(`↕ lines ${page + 1}–${page * 2} of 27`));
+    key("<");
+    await frame(new RegExp(`↕ lines 1–${page} of 27`));
+    key("What about <T>?\x13");
+    await frame(/Pi is answering · browse/);
+    for (let i = 0; i < 500 && payload.request !== "What about <T>?"; i++) await wait(10);
+    assert.equal(payload.request, "What about <T>?");
+    assert.deepEqual(payload.history, [{ question: "Why?\nExplain.", answer }]);
+    pending.end(JSON.stringify({ result: "Done." }) + "\n");
+    await frame(/Pi: Done\./);
+    key("\x1b");
+    await frame(/✦2 answers ready/);
+    key("\r]?");
+    const line = await frame(/✦ ASK · R1 · read-only/);
+    assert.doesNotMatch(line, /whole group|Follow-up…/);
+  });

@@ -2,6 +2,7 @@ import type {
   ExtensionAPI,
   ExtensionCommandContext,
 } from "@earendil-works/pi-coding-agent";
+import { VERSION } from '@earendil-works/pi-coding-agent';
 import { Type } from "typebox";
 import { createServer, type Server, type Socket } from "node:net";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -105,6 +106,8 @@ export function connector(pi: ExtensionAPI) {
                 JSON.stringify({
                   cwd: h.cwd,
                   session: h.sessionManager.getSessionId(),
+                  version: VERSION,
+                  operation: job ? (job.active ? 'dispatched' : 'queued') : h.isIdle() ? 'ready' : 'busy',
                 }) + "\n",
               );
               return;

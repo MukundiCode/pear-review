@@ -7,7 +7,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
     (root/'price.txt').write_text('2\n')
     state = pathlib.Path(tmp) / 'state'
-    env = {**os.environ, 'PEAR_REVIEW_STATE_DIR': str(state), 'TERM': 'xterm-256color'}
+    env = {**os.environ, 'XDG_CONFIG_HOME': str(pathlib.Path(tmp)/'config'), 'PEAR_REVIEW_STATE_DIR': str(state), 'TERM': 'xterm-256color'}
     env.pop('TMUX', None)
     children = {}; output = {}
     def launch(args, cols):
@@ -35,11 +35,22 @@ with tempfile.TemporaryDirectory() as tmp:
         pane = launch(['node', str(PACKAGE/'dist/pane.js'), '--connect', re.search(pattern, output[pi])[0]], 64)
         wait(lambda: data().get('analysis', {}).get('sections'), 'Grouping failed')
         print('Connected and grouped in active Pi session.', flush=True)
-        os.write(pane, b'?What value is in price.txt?\r')
+        os.write(pane, b'\r]cDo not save this.')
+        wait(lambda:'Do not save this.' in output[pane], 'Draft not typed'); output[pane]=''
+        os.write(pane,b'\x1b'); wait(lambda:'[ prev' in output[pane], 'Draft did not close')
+        os.write(pane, b'?What value is in price.txt?\rAnswer briefly.\x13')
         wait(lambda: any(n.get('answer') for n in data().get('comments', [])), 'No answer')
-        print('Pear question answered.', flush=True)
+        assert len(data()['comments']) == 1 and data()['comments'][0]['text'] == 'What value is in price.txt?\nAnswer briefly.'
+        wait(lambda: 'Pi: ' in output[pane] and '^S send' in output[pane], 'Inline chat not visible')
+        os.write(pane,b'z'); wait(lambda:'Pi answered After :1' in output[pane], 'Thread did not fold'); output[pane]=''
+        os.write(pane,b'z'); wait(lambda:'^S send' in output[pane], 'Thread did not unfold')
+        os.write(pane,b'Why?\x13')
+        wait(lambda: len(data().get('comments',[]))==2 and data()['comments'][1].get('answer'), 'Inline follow-up unanswered')
+        assert len({n['thread'] for n in data()['comments']})==1
+        print('Inline question and follow-up answered in the same thread.', flush=True)
+        output[pane]=''; os.write(pane,b'\x1b'); wait(lambda:'[ prev' in output[pane] and '? reply' in output[pane] and 'Pi: ' in output[pane], 'Esc did not return focus with chat still pinned')
         if os.getenv('PEAR_SMOKE_EDITS'):
-            os.write(pane, b'cChange price.txt to contain 3 rather than 2.\rA\r')
+            os.write(pane, b'cChange price.txt to contain 3 rather than 2.\x13A\r')
             wait(lambda: any(n.get('answer') and n['kind']=='Edit request' for n in data().get('comments',[])), 'No edit result')
             assert (root/'price.txt').read_text().strip()=='3'; print('Explicit apply edited fixture.', flush=True)
     finally:

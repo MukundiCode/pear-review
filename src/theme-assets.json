@@ -1,0 +1,994 @@
+[
+  {
+    "name": "andromeeda",
+    "displayName": "Andromeeda",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#23262E",
+      "editor.foreground": "#D5CED9",
+      "focusBorder": "#746f77",
+      "terminal.ansiBlue": "#7cb7ff",
+      "terminal.ansiYellow": "#FFE66D",
+      "terminal.ansiMagenta": "#ff00aa",
+      "terminal.ansiGreen": "#96E072",
+      "terminal.ansiRed": "#ee5d43",
+      "terminal.ansiCyan": "#00e8c6"
+    }
+  },
+  {
+    "name": "aurora-x",
+    "displayName": "Aurora X",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#07090F",
+      "editor.foreground": "#A8BEFF",
+      "focusBorder": "#262E47",
+      "terminal.ansiGreen": "#63eb90",
+      "terminal.ansiRed": "#dd5073"
+    }
+  },
+  {
+    "name": "ayu-dark",
+    "displayName": "Ayu Dark",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#10141c",
+      "editor.foreground": "#bfbdb6",
+      "focusBorder": "#e6b450",
+      "terminal.ansiBlue": "#4fbfff",
+      "terminal.ansiYellow": "#fdb04c",
+      "terminal.ansiMagenta": "#d0a1ff",
+      "terminal.ansiGreen": "#70bf56",
+      "terminal.ansiRed": "#f06b73",
+      "terminal.ansiCyan": "#93e2c8"
+    }
+  },
+  {
+    "name": "ayu-light",
+    "displayName": "Ayu Light",
+    "type": "light",
+    "colors": {
+      "editor.background": "#fcfcfc",
+      "editor.foreground": "#5c6166",
+      "focusBorder": "#f29718",
+      "terminal.ansiBlue": "#21a1e2",
+      "terminal.ansiYellow": "#e7a100",
+      "terminal.ansiMagenta": "#a176cb",
+      "terminal.ansiGreen": "#6cbf43",
+      "terminal.ansiRed": "#f06b6c",
+      "terminal.ansiCyan": "#4abc96"
+    }
+  },
+  {
+    "name": "ayu-mirage",
+    "displayName": "Ayu Mirage",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#242936",
+      "editor.foreground": "#cccac2",
+      "focusBorder": "#ffcc66",
+      "terminal.ansiBlue": "#6acdff",
+      "terminal.ansiYellow": "#fcca60",
+      "terminal.ansiMagenta": "#ddbbff",
+      "terminal.ansiGreen": "#87d96c",
+      "terminal.ansiRed": "#f28273",
+      "terminal.ansiCyan": "#93e2c8"
+    }
+  },
+  {
+    "name": "catppuccin-frappe",
+    "displayName": "Catppuccin Frappé",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#303446",
+      "editor.foreground": "#c6d0f5",
+      "focusBorder": "#ca9ee6",
+      "terminal.ansiBlue": "#8caaee",
+      "terminal.ansiYellow": "#e5c890",
+      "terminal.ansiMagenta": "#f4b8e4",
+      "terminal.ansiGreen": "#a6d189",
+      "terminal.ansiRed": "#e78284",
+      "terminal.ansiCyan": "#81c8be"
+    }
+  },
+  {
+    "name": "catppuccin-latte",
+    "displayName": "Catppuccin Latte",
+    "type": "light",
+    "colors": {
+      "editor.background": "#eff1f5",
+      "editor.foreground": "#4c4f69",
+      "focusBorder": "#8839ef",
+      "terminal.ansiBlue": "#1e66f5",
+      "terminal.ansiYellow": "#df8e1d",
+      "terminal.ansiMagenta": "#ea76cb",
+      "terminal.ansiGreen": "#40a02b",
+      "terminal.ansiRed": "#d20f39",
+      "terminal.ansiCyan": "#179299"
+    }
+  },
+  {
+    "name": "catppuccin-macchiato",
+    "displayName": "Catppuccin Macchiato",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#24273a",
+      "editor.foreground": "#cad3f5",
+      "focusBorder": "#c6a0f6",
+      "terminal.ansiBlue": "#8aadf4",
+      "terminal.ansiYellow": "#eed49f",
+      "terminal.ansiMagenta": "#f5bde6",
+      "terminal.ansiGreen": "#a6da95",
+      "terminal.ansiRed": "#ed8796",
+      "terminal.ansiCyan": "#8bd5ca"
+    }
+  },
+  {
+    "name": "catppuccin-mocha",
+    "displayName": "Catppuccin Mocha",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#1e1e2e",
+      "editor.foreground": "#cdd6f4",
+      "focusBorder": "#cba6f7",
+      "terminal.ansiBlue": "#89b4fa",
+      "terminal.ansiYellow": "#f9e2af",
+      "terminal.ansiMagenta": "#f5c2e7",
+      "terminal.ansiGreen": "#a6e3a1",
+      "terminal.ansiRed": "#f38ba8",
+      "terminal.ansiCyan": "#94e2d5"
+    }
+  },
+  {
+    "name": "dark-plus",
+    "displayName": "Dark Plus",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#1E1E1E",
+      "editor.foreground": "#D4D4D4"
+    }
+  },
+  {
+    "name": "dracula",
+    "displayName": "Dracula Theme",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#282A36",
+      "editor.foreground": "#F8F8F2",
+      "focusBorder": "#6272A4",
+      "terminal.ansiBlue": "#BD93F9",
+      "terminal.ansiYellow": "#F1FA8C",
+      "terminal.ansiMagenta": "#FF79C6",
+      "terminal.ansiGreen": "#50FA7B",
+      "terminal.ansiRed": "#FF5555",
+      "terminal.ansiCyan": "#8BE9FD"
+    }
+  },
+  {
+    "name": "dracula-soft",
+    "displayName": "Dracula Theme Soft",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#282A36",
+      "editor.foreground": "#f6f6f4",
+      "focusBorder": "#7b7f8b",
+      "terminal.ansiBlue": "#bf9eee",
+      "terminal.ansiYellow": "#e7ee98",
+      "terminal.ansiMagenta": "#f286c4",
+      "terminal.ansiGreen": "#62e884",
+      "terminal.ansiRed": "#ee6666",
+      "terminal.ansiCyan": "#97e1f1"
+    }
+  },
+  {
+    "name": "everforest-dark",
+    "displayName": "Everforest Dark",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#2d353b",
+      "editor.foreground": "#d3c6aa",
+      "focusBorder": "#2d353b00",
+      "terminal.ansiBlue": "#7fbbb3",
+      "terminal.ansiYellow": "#dbbc7f",
+      "terminal.ansiMagenta": "#d699b6",
+      "terminal.ansiGreen": "#a7c080",
+      "terminal.ansiRed": "#e67e80",
+      "terminal.ansiCyan": "#83c092"
+    }
+  },
+  {
+    "name": "everforest-light",
+    "displayName": "Everforest Light",
+    "type": "light",
+    "colors": {
+      "editor.background": "#fdf6e3",
+      "editor.foreground": "#5c6a72",
+      "focusBorder": "#fdf6e300",
+      "terminal.ansiBlue": "#3a94c5",
+      "terminal.ansiYellow": "#dfa000",
+      "terminal.ansiMagenta": "#df69ba",
+      "terminal.ansiGreen": "#8da101",
+      "terminal.ansiRed": "#f85552",
+      "terminal.ansiCyan": "#35a77c"
+    }
+  },
+  {
+    "name": "github-dark",
+    "displayName": "GitHub Dark",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#24292e",
+      "editor.foreground": "#e1e4e8",
+      "focusBorder": "#005cc5",
+      "terminal.ansiBlue": "#2188ff",
+      "terminal.ansiYellow": "#ffea7f",
+      "terminal.ansiMagenta": "#b392f0",
+      "terminal.ansiGreen": "#34d058",
+      "terminal.ansiRed": "#ea4a5a",
+      "terminal.ansiCyan": "#39c5cf"
+    }
+  },
+  {
+    "name": "github-dark-default",
+    "displayName": "GitHub Dark Default",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#0d1117",
+      "editor.foreground": "#e6edf3",
+      "focusBorder": "#1f6feb",
+      "terminal.ansiBlue": "#58a6ff",
+      "terminal.ansiYellow": "#d29922",
+      "terminal.ansiMagenta": "#bc8cff",
+      "terminal.ansiGreen": "#3fb950",
+      "terminal.ansiRed": "#ff7b72",
+      "terminal.ansiCyan": "#39c5cf"
+    }
+  },
+  {
+    "name": "github-dark-dimmed",
+    "displayName": "GitHub Dark Dimmed",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#22272e",
+      "editor.foreground": "#adbac7",
+      "focusBorder": "#316dca",
+      "terminal.ansiBlue": "#539bf5",
+      "terminal.ansiYellow": "#c69026",
+      "terminal.ansiMagenta": "#b083f0",
+      "terminal.ansiGreen": "#57ab5a",
+      "terminal.ansiRed": "#f47067",
+      "terminal.ansiCyan": "#39c5cf"
+    }
+  },
+  {
+    "name": "github-dark-high-contrast",
+    "displayName": "GitHub Dark High Contrast",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#0a0c10",
+      "editor.foreground": "#f0f3f6",
+      "focusBorder": "#409eff",
+      "terminal.ansiBlue": "#71b7ff",
+      "terminal.ansiYellow": "#f0b72f",
+      "terminal.ansiMagenta": "#cb9eff",
+      "terminal.ansiGreen": "#26cd4d",
+      "terminal.ansiRed": "#ff9492",
+      "terminal.ansiCyan": "#39c5cf"
+    }
+  },
+  {
+    "name": "github-light",
+    "displayName": "GitHub Light",
+    "type": "light",
+    "colors": {
+      "editor.background": "#fff",
+      "editor.foreground": "#24292e",
+      "focusBorder": "#2188ff",
+      "terminal.ansiBlue": "#0366d6",
+      "terminal.ansiYellow": "#dbab09",
+      "terminal.ansiMagenta": "#5a32a3",
+      "terminal.ansiGreen": "#28a745",
+      "terminal.ansiRed": "#d73a49",
+      "terminal.ansiCyan": "#1b7c83"
+    }
+  },
+  {
+    "name": "github-light-default",
+    "displayName": "GitHub Light Default",
+    "type": "light",
+    "colors": {
+      "editor.background": "#ffffff",
+      "editor.foreground": "#1f2328",
+      "focusBorder": "#0969da",
+      "terminal.ansiBlue": "#0969da",
+      "terminal.ansiYellow": "#4d2d00",
+      "terminal.ansiMagenta": "#8250df",
+      "terminal.ansiGreen": "#116329",
+      "terminal.ansiRed": "#cf222e",
+      "terminal.ansiCyan": "#1b7c83"
+    }
+  },
+  {
+    "name": "github-light-high-contrast",
+    "displayName": "GitHub Light High Contrast",
+    "type": "light",
+    "colors": {
+      "editor.background": "#ffffff",
+      "editor.foreground": "#0e1116",
+      "focusBorder": "#0349b4",
+      "terminal.ansiBlue": "#0349b4",
+      "terminal.ansiYellow": "#3f2200",
+      "terminal.ansiMagenta": "#622cbc",
+      "terminal.ansiGreen": "#024c1a",
+      "terminal.ansiRed": "#a0111f",
+      "terminal.ansiCyan": "#1b7c83"
+    }
+  },
+  {
+    "name": "gruvbox-dark-hard",
+    "displayName": "Gruvbox Dark Hard",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#1d2021",
+      "editor.foreground": "#ebdbb2",
+      "focusBorder": "#3c3836",
+      "terminal.ansiBlue": "#458588",
+      "terminal.ansiYellow": "#d79921",
+      "terminal.ansiMagenta": "#b16286",
+      "terminal.ansiGreen": "#98971a",
+      "terminal.ansiRed": "#cc241d",
+      "terminal.ansiCyan": "#689d6a"
+    }
+  },
+  {
+    "name": "gruvbox-dark-medium",
+    "displayName": "Gruvbox Dark Medium",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#282828",
+      "editor.foreground": "#ebdbb2",
+      "focusBorder": "#3c3836",
+      "terminal.ansiBlue": "#458588",
+      "terminal.ansiYellow": "#d79921",
+      "terminal.ansiMagenta": "#b16286",
+      "terminal.ansiGreen": "#98971a",
+      "terminal.ansiRed": "#cc241d",
+      "terminal.ansiCyan": "#689d6a"
+    }
+  },
+  {
+    "name": "gruvbox-dark-soft",
+    "displayName": "Gruvbox Dark Soft",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#32302f",
+      "editor.foreground": "#ebdbb2",
+      "focusBorder": "#3c3836",
+      "terminal.ansiBlue": "#458588",
+      "terminal.ansiYellow": "#d79921",
+      "terminal.ansiMagenta": "#b16286",
+      "terminal.ansiGreen": "#98971a",
+      "terminal.ansiRed": "#cc241d",
+      "terminal.ansiCyan": "#689d6a"
+    }
+  },
+  {
+    "name": "gruvbox-light-hard",
+    "displayName": "Gruvbox Light Hard",
+    "type": "light",
+    "colors": {
+      "editor.background": "#f9f5d7",
+      "editor.foreground": "#3c3836",
+      "focusBorder": "#ebdbb2",
+      "terminal.ansiBlue": "#458588",
+      "terminal.ansiYellow": "#d79921",
+      "terminal.ansiMagenta": "#b16286",
+      "terminal.ansiGreen": "#98971a",
+      "terminal.ansiRed": "#cc241d",
+      "terminal.ansiCyan": "#689d6a"
+    }
+  },
+  {
+    "name": "gruvbox-light-medium",
+    "displayName": "Gruvbox Light Medium",
+    "type": "light",
+    "colors": {
+      "editor.background": "#fbf1c7",
+      "editor.foreground": "#3c3836",
+      "focusBorder": "#ebdbb2",
+      "terminal.ansiBlue": "#458588",
+      "terminal.ansiYellow": "#d79921",
+      "terminal.ansiMagenta": "#b16286",
+      "terminal.ansiGreen": "#98971a",
+      "terminal.ansiRed": "#cc241d",
+      "terminal.ansiCyan": "#689d6a"
+    }
+  },
+  {
+    "name": "gruvbox-light-soft",
+    "displayName": "Gruvbox Light Soft",
+    "type": "light",
+    "colors": {
+      "editor.background": "#f2e5bc",
+      "editor.foreground": "#3c3836",
+      "focusBorder": "#ebdbb2",
+      "terminal.ansiBlue": "#458588",
+      "terminal.ansiYellow": "#d79921",
+      "terminal.ansiMagenta": "#b16286",
+      "terminal.ansiGreen": "#98971a",
+      "terminal.ansiRed": "#cc241d",
+      "terminal.ansiCyan": "#689d6a"
+    }
+  },
+  {
+    "name": "horizon",
+    "displayName": "Horizon",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#1C1E26",
+      "editor.foreground": "#D5D8DA",
+      "focusBorder": "#1A1C23",
+      "terminal.ansiBlue": "#26BBD9",
+      "terminal.ansiYellow": "#FAB795",
+      "terminal.ansiMagenta": "#EE64AC",
+      "terminal.ansiGreen": "#29D398",
+      "terminal.ansiRed": "#E95678",
+      "terminal.ansiCyan": "#59E1E3"
+    }
+  },
+  {
+    "name": "horizon-bright",
+    "displayName": "Horizon Bright",
+    "type": "light",
+    "colors": {
+      "editor.background": "#FDF0ED",
+      "editor.foreground": "#06060C",
+      "focusBorder": "#1A1C231A",
+      "terminal.ansiBlue": "#26BBD9",
+      "terminal.ansiYellow": "#FAB795",
+      "terminal.ansiMagenta": "#EE64AC",
+      "terminal.ansiGreen": "#29D398",
+      "terminal.ansiRed": "#E95678",
+      "terminal.ansiCyan": "#59E1E3"
+    }
+  },
+  {
+    "name": "houston",
+    "displayName": "Houston",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#17191e",
+      "editor.foreground": "#eef0f9",
+      "focusBorder": "#00daef",
+      "terminal.ansiBlue": "#2b7eca",
+      "terminal.ansiYellow": "#ffc368",
+      "terminal.ansiMagenta": "#ad5dca",
+      "terminal.ansiGreen": "#23d18b",
+      "terminal.ansiRed": "#dc3657",
+      "terminal.ansiCyan": "#24c0cf"
+    }
+  },
+  {
+    "name": "kanagawa-dragon",
+    "displayName": "Kanagawa Dragon",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#181616",
+      "editor.foreground": "#C5C9C5",
+      "focusBorder": "#223249",
+      "terminal.ansiBlue": "#8BA4B0",
+      "terminal.ansiYellow": "#C4B28A",
+      "terminal.ansiMagenta": "#A292A3",
+      "terminal.ansiGreen": "#8A9A7B",
+      "terminal.ansiRed": "#C4746E",
+      "terminal.ansiCyan": "#8EA4A2"
+    }
+  },
+  {
+    "name": "kanagawa-lotus",
+    "displayName": "Kanagawa Lotus",
+    "type": "light",
+    "colors": {
+      "editor.background": "#F2ECBC",
+      "editor.foreground": "#545464",
+      "focusBorder": "#C7D7E0",
+      "terminal.ansiBlue": "#4D699B",
+      "terminal.ansiYellow": "#77713F",
+      "terminal.ansiMagenta": "#B35B79",
+      "terminal.ansiGreen": "#6F894E",
+      "terminal.ansiRed": "#C84053",
+      "terminal.ansiCyan": "#597B75"
+    }
+  },
+  {
+    "name": "kanagawa-wave",
+    "displayName": "Kanagawa Wave",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#1F1F28",
+      "editor.foreground": "#DCD7BA",
+      "focusBorder": "#223249",
+      "terminal.ansiBlue": "#7E9CD8",
+      "terminal.ansiYellow": "#C0A36E",
+      "terminal.ansiMagenta": "#957FB8",
+      "terminal.ansiGreen": "#76946A",
+      "terminal.ansiRed": "#C34043",
+      "terminal.ansiCyan": "#6A9589"
+    }
+  },
+  {
+    "name": "laserwave",
+    "displayName": "LaserWave",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#27212e",
+      "editor.foreground": "#ffffff",
+      "focusBorder": "#EB64B9",
+      "terminal.ansiBlue": "#40b4c4",
+      "terminal.ansiYellow": "#ffe261",
+      "terminal.ansiMagenta": "#b381c5",
+      "terminal.ansiGreen": "#74dfc4",
+      "terminal.ansiRed": "#EB64B9",
+      "terminal.ansiCyan": "#b4dce7"
+    }
+  },
+  {
+    "name": "light-plus",
+    "displayName": "Light Plus",
+    "type": "light",
+    "colors": {
+      "editor.background": "#FFFFFF",
+      "editor.foreground": "#000000"
+    }
+  },
+  {
+    "name": "material-theme",
+    "displayName": "Material Theme",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#263238",
+      "editor.foreground": "#EEFFFF",
+      "focusBorder": "#FFFFFF00",
+      "terminal.ansiBlue": "#82AAFF",
+      "terminal.ansiYellow": "#FFCB6B",
+      "terminal.ansiMagenta": "#C792EA",
+      "terminal.ansiGreen": "#C3E88D",
+      "terminal.ansiRed": "#f07178",
+      "terminal.ansiCyan": "#89DDFF"
+    }
+  },
+  {
+    "name": "material-theme-darker",
+    "displayName": "Material Theme Darker",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#212121",
+      "editor.foreground": "#EEFFFF",
+      "focusBorder": "#FFFFFF00",
+      "terminal.ansiBlue": "#82AAFF",
+      "terminal.ansiYellow": "#FFCB6B",
+      "terminal.ansiMagenta": "#C792EA",
+      "terminal.ansiGreen": "#C3E88D",
+      "terminal.ansiRed": "#f07178",
+      "terminal.ansiCyan": "#89DDFF"
+    }
+  },
+  {
+    "name": "material-theme-lighter",
+    "displayName": "Material Theme Lighter",
+    "type": "light",
+    "colors": {
+      "editor.background": "#FAFAFA",
+      "editor.foreground": "#90A4AE",
+      "focusBorder": "#FFFFFF00",
+      "terminal.ansiBlue": "#6182B8",
+      "terminal.ansiYellow": "#E2931D",
+      "terminal.ansiMagenta": "#9C3EDA",
+      "terminal.ansiGreen": "#91B859",
+      "terminal.ansiRed": "#E53935",
+      "terminal.ansiCyan": "#39ADB5"
+    }
+  },
+  {
+    "name": "material-theme-ocean",
+    "displayName": "Material Theme Ocean",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#0F111A",
+      "editor.foreground": "#babed8",
+      "focusBorder": "#FFFFFF00",
+      "terminal.ansiBlue": "#82AAFF",
+      "terminal.ansiYellow": "#FFCB6B",
+      "terminal.ansiMagenta": "#C792EA",
+      "terminal.ansiGreen": "#C3E88D",
+      "terminal.ansiRed": "#f07178",
+      "terminal.ansiCyan": "#89DDFF"
+    }
+  },
+  {
+    "name": "material-theme-palenight",
+    "displayName": "Material Theme Palenight",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#292D3E",
+      "editor.foreground": "#babed8",
+      "focusBorder": "#FFFFFF00",
+      "terminal.ansiBlue": "#82AAFF",
+      "terminal.ansiYellow": "#FFCB6B",
+      "terminal.ansiMagenta": "#C792EA",
+      "terminal.ansiGreen": "#C3E88D",
+      "terminal.ansiRed": "#f07178",
+      "terminal.ansiCyan": "#89DDFF"
+    }
+  },
+  {
+    "name": "min-dark",
+    "displayName": "Min Dark",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#1f1f1f",
+      "editor.foreground": "#888888",
+      "focusBorder": "#444"
+    }
+  },
+  {
+    "name": "min-light",
+    "displayName": "Min Light",
+    "type": "light",
+    "colors": {
+      "editor.background": "#ffffff",
+      "editor.foreground": "#212121",
+      "focusBorder": "#D0D0D0",
+      "terminal.ansiBlue": "#e0e0e0",
+      "terminal.ansiYellow": "#f29718",
+      "terminal.ansiMagenta": "#9966cc",
+      "terminal.ansiGreen": "#77cc00",
+      "terminal.ansiRed": "#D32F2F",
+      "terminal.ansiCyan": "#4dbf99"
+    }
+  },
+  {
+    "name": "monokai",
+    "displayName": "Monokai",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#272822",
+      "editor.foreground": "#f8f8f2",
+      "focusBorder": "#99947c",
+      "terminal.ansiBlue": "#6A7EC8",
+      "terminal.ansiYellow": "#B3B42B",
+      "terminal.ansiMagenta": "#8C6BC8",
+      "terminal.ansiGreen": "#86B42B",
+      "terminal.ansiRed": "#C4265E",
+      "terminal.ansiCyan": "#56ADBC"
+    }
+  },
+  {
+    "name": "night-owl",
+    "displayName": "Night Owl",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#011627",
+      "editor.foreground": "#d6deeb",
+      "focusBorder": "#122d42",
+      "terminal.ansiBlue": "#82AAFF",
+      "terminal.ansiYellow": "#c5e478",
+      "terminal.ansiMagenta": "#C792EA",
+      "terminal.ansiGreen": "#22da6e",
+      "terminal.ansiRed": "#EF5350",
+      "terminal.ansiCyan": "#21c7a8"
+    }
+  },
+  {
+    "name": "night-owl-light",
+    "displayName": "Night Owl Light",
+    "type": "light",
+    "colors": {
+      "editor.background": "#FBFBFB",
+      "editor.foreground": "#403f53",
+      "focusBorder": "#93A1A1",
+      "terminal.ansiBlue": "#288ed7",
+      "terminal.ansiYellow": "#E0AF02",
+      "terminal.ansiMagenta": "#d6438a",
+      "terminal.ansiGreen": "#08916a",
+      "terminal.ansiRed": "#de3d3b",
+      "terminal.ansiCyan": "#2AA298"
+    }
+  },
+  {
+    "name": "nord",
+    "displayName": "Nord",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#2e3440",
+      "editor.foreground": "#d8dee9",
+      "focusBorder": "#3b4252",
+      "terminal.ansiBlue": "#81a1c1",
+      "terminal.ansiYellow": "#ebcb8b",
+      "terminal.ansiMagenta": "#b48ead",
+      "terminal.ansiGreen": "#a3be8c",
+      "terminal.ansiRed": "#bf616a",
+      "terminal.ansiCyan": "#88c0d0"
+    }
+  },
+  {
+    "name": "one-dark-pro",
+    "displayName": "One Dark Pro",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#282c34",
+      "editor.foreground": "#abb2bf",
+      "focusBorder": "#3e4452",
+      "terminal.ansiBlue": "#4aa5f0",
+      "terminal.ansiYellow": "#d18f52",
+      "terminal.ansiMagenta": "#c162de",
+      "terminal.ansiGreen": "#8cc265",
+      "terminal.ansiRed": "#e05561",
+      "terminal.ansiCyan": "#42b3c2"
+    }
+  },
+  {
+    "name": "one-light",
+    "displayName": "One Light",
+    "type": "light",
+    "colors": {
+      "editor.background": "#FAFAFA",
+      "editor.foreground": "#383A42",
+      "focusBorder": "#526FFF"
+    }
+  },
+  {
+    "name": "plastic",
+    "displayName": "Plastic",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#21252B",
+      "editor.foreground": "#A9B2C3",
+      "focusBorder": "#1085FF",
+      "terminal.ansiBlue": "#61AFEF",
+      "terminal.ansiYellow": "#E5C07B",
+      "terminal.ansiMagenta": "#B57EDC",
+      "terminal.ansiGreen": "#98C379",
+      "terminal.ansiRed": "#E06C75",
+      "terminal.ansiCyan": "#56B6C2"
+    }
+  },
+  {
+    "name": "poimandres",
+    "displayName": "Poimandres",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#1b1e28",
+      "editor.foreground": "#a6accd",
+      "focusBorder": "#00000000",
+      "terminal.ansiBlue": "#89ddff",
+      "terminal.ansiYellow": "#fffac2",
+      "terminal.ansiMagenta": "#f087bd",
+      "terminal.ansiGreen": "#5DE4c7",
+      "terminal.ansiRed": "#d0679d",
+      "terminal.ansiCyan": "#89ddff"
+    }
+  },
+  {
+    "name": "red",
+    "displayName": "Red",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#390000",
+      "editor.foreground": "#F8F8F8",
+      "focusBorder": "#ff6666aa"
+    }
+  },
+  {
+    "name": "rose-pine",
+    "displayName": "Rosé Pine",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#191724",
+      "editor.foreground": "#e0def4",
+      "focusBorder": "#6e6a8633",
+      "terminal.ansiBlue": "#9ccfd8",
+      "terminal.ansiYellow": "#f6c177",
+      "terminal.ansiMagenta": "#c4a7e7",
+      "terminal.ansiGreen": "#31748f",
+      "terminal.ansiRed": "#eb6f92",
+      "terminal.ansiCyan": "#ebbcba"
+    }
+  },
+  {
+    "name": "rose-pine-dawn",
+    "displayName": "Rosé Pine Dawn",
+    "type": "light",
+    "colors": {
+      "editor.background": "#faf4ed",
+      "editor.foreground": "#575279",
+      "focusBorder": "#6e6a8614",
+      "terminal.ansiBlue": "#56949f",
+      "terminal.ansiYellow": "#ea9d34",
+      "terminal.ansiMagenta": "#907aa9",
+      "terminal.ansiGreen": "#286983",
+      "terminal.ansiRed": "#b4637a",
+      "terminal.ansiCyan": "#d7827e"
+    }
+  },
+  {
+    "name": "rose-pine-moon",
+    "displayName": "Rosé Pine Moon",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#232136",
+      "editor.foreground": "#e0def4",
+      "focusBorder": "#817c9c26",
+      "terminal.ansiBlue": "#9ccfd8",
+      "terminal.ansiYellow": "#f6c177",
+      "terminal.ansiMagenta": "#c4a7e7",
+      "terminal.ansiGreen": "#3e8fb0",
+      "terminal.ansiRed": "#eb6f92",
+      "terminal.ansiCyan": "#ea9a97"
+    }
+  },
+  {
+    "name": "slack-dark",
+    "displayName": "Slack Dark",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#222222",
+      "editor.foreground": "#E6E6E6",
+      "focusBorder": "#0077B5"
+    }
+  },
+  {
+    "name": "slack-ochin",
+    "displayName": "Slack Ochin",
+    "type": "light",
+    "colors": {
+      "editor.background": "#FFF",
+      "editor.foreground": "#000",
+      "focusBorder": "#161F26",
+      "terminal.ansiBlue": "#6182b8",
+      "terminal.ansiYellow": "#ffb62c",
+      "terminal.ansiMagenta": "#7c4dff",
+      "terminal.ansiGreen": "#91b859",
+      "terminal.ansiRed": "#e53935",
+      "terminal.ansiCyan": "#39adb5"
+    }
+  },
+  {
+    "name": "snazzy-light",
+    "displayName": "Snazzy Light",
+    "type": "light",
+    "colors": {
+      "editor.background": "#FAFBFC",
+      "editor.foreground": "#565869",
+      "focusBorder": "#09A1ED",
+      "terminal.ansiBlue": "#09A1ED",
+      "terminal.ansiYellow": "#CF9C00",
+      "terminal.ansiMagenta": "#F767BB",
+      "terminal.ansiGreen": "#2DAE58",
+      "terminal.ansiRed": "#FF5C57",
+      "terminal.ansiCyan": "#13BBB7"
+    }
+  },
+  {
+    "name": "solarized-dark",
+    "displayName": "Solarized Dark",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#002B36",
+      "editor.foreground": "#839496",
+      "focusBorder": "#2AA19899",
+      "terminal.ansiBlue": "#268bd2",
+      "terminal.ansiYellow": "#b58900",
+      "terminal.ansiMagenta": "#d33682",
+      "terminal.ansiGreen": "#859900",
+      "terminal.ansiRed": "#dc322f",
+      "terminal.ansiCyan": "#2aa198"
+    }
+  },
+  {
+    "name": "solarized-light",
+    "displayName": "Solarized Light",
+    "type": "light",
+    "colors": {
+      "editor.background": "#FDF6E3",
+      "editor.foreground": "#657B83",
+      "focusBorder": "#b49471",
+      "terminal.ansiBlue": "#268bd2",
+      "terminal.ansiYellow": "#b58900",
+      "terminal.ansiMagenta": "#d33682",
+      "terminal.ansiGreen": "#859900",
+      "terminal.ansiRed": "#dc322f",
+      "terminal.ansiCyan": "#2aa198"
+    }
+  },
+  {
+    "name": "synthwave-84",
+    "displayName": "Synthwave '84",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#262335",
+      "editor.foreground": "#ffffff",
+      "focusBorder": "#1f212b",
+      "terminal.ansiBlue": "#03edf9",
+      "terminal.ansiYellow": "#f3e70f",
+      "terminal.ansiMagenta": "#ff7edb",
+      "terminal.ansiGreen": "#72f1b8",
+      "terminal.ansiRed": "#fe4450",
+      "terminal.ansiCyan": "#03edf9"
+    }
+  },
+  {
+    "name": "tokyo-night",
+    "displayName": "Tokyo Night",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#1a1b26",
+      "editor.foreground": "#a9b1d6",
+      "focusBorder": "#545c7e33",
+      "terminal.ansiBlue": "#7aa2f7",
+      "terminal.ansiYellow": "#e0af68",
+      "terminal.ansiMagenta": "#bb9af7",
+      "terminal.ansiGreen": "#73daca",
+      "terminal.ansiRed": "#f7768e",
+      "terminal.ansiCyan": "#7dcfff"
+    }
+  },
+  {
+    "name": "vesper",
+    "displayName": "Vesper",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#101010",
+      "editor.foreground": "#FFF",
+      "focusBorder": "#FFC799"
+    }
+  },
+  {
+    "name": "vitesse-black",
+    "displayName": "Vitesse Black",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#000",
+      "editor.foreground": "#dbd7cacc",
+      "focusBorder": "#00000000",
+      "terminal.ansiBlue": "#6394bf",
+      "terminal.ansiYellow": "#e6cc77",
+      "terminal.ansiMagenta": "#d9739f",
+      "terminal.ansiGreen": "#4d9375",
+      "terminal.ansiRed": "#cb7676",
+      "terminal.ansiCyan": "#5eaab5"
+    }
+  },
+  {
+    "name": "vitesse-dark",
+    "displayName": "Vitesse Dark",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#121212",
+      "editor.foreground": "#dbd7caee",
+      "focusBorder": "#00000000",
+      "terminal.ansiBlue": "#6394bf",
+      "terminal.ansiYellow": "#e6cc77",
+      "terminal.ansiMagenta": "#d9739f",
+      "terminal.ansiGreen": "#4d9375",
+      "terminal.ansiRed": "#cb7676",
+      "terminal.ansiCyan": "#5eaab5"
+    }
+  },
+  {
+    "name": "vitesse-light",
+    "displayName": "Vitesse Light",
+    "type": "light",
+    "colors": {
+      "editor.background": "#ffffff",
+      "editor.foreground": "#393a34",
+      "focusBorder": "#00000000",
+      "terminal.ansiBlue": "#296aa3",
+      "terminal.ansiYellow": "#bda437",
+      "terminal.ansiMagenta": "#a13865",
+      "terminal.ansiGreen": "#1e754f",
+      "terminal.ansiRed": "#ab5959",
+      "terminal.ansiCyan": "#2993a3"
+    }
+  }
+]
