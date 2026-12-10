@@ -1,0 +1,164 @@
+import { randomUUID } from "node:crypto";
+import { atomicFile, outside } from "./storage.js";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
+import { hash } from "./git.js";
+import { AnalysisSchema } from "./analysis.js";
+import { OutcomeSchema } from "./agent.js";
+const S = Type.String(), ss = Type.Array(S), optional = Type.Optional(S);
+const Kind = Type.Union([
+    Type.Literal("Question"),
+    Type.Literal("Edit request"),
+    Type.Literal("Regroup"),
+]);
+const Comment = Type.Object({
+    id: S,
+    thread: S,
+    section: S,
+    title: S,
+    anchors: Type.Optional(ss),
+    revision: S,
+    comparison: S,
+    evidence: S,
+    target: Type.Optional(Type.Object({ path: S, region: S, start: S, end: S, excerpt: S })),
+    kind: Kind,
+    text: S,
+    batch: optional,
+    answer: optional,
+    outcome: Type.Optional(OutcomeSchema),
+    unread: Type.Optional(Type.Boolean()),
+});
+const Batch = Type.Object({
+    id: S,
+    comments: ss,
+    status: Type.Union([
+        Type.Literal("queued"),
+        Type.Literal("running"),
+        Type.Literal("completed"),
+        Type.Literal("interrupted"),
+    ]),
+    session: S,
+    // Optional in v1: older reviews without a failure description remain readable.
+    problem: optional,
+});
+const Schema = Type.Object({
+    version: Type.Literal(1),
+    root: S,
+    branch: S,
+    base: S,
+    revision: S,
+    regroup: Type.Optional(S),
+    analysis: Type.Optional(AnalysisSchema),
+    analysisSession: optional,
+    analysisProducer: optional,
+    examined: ss,
+    resolved: ss,
+    comments: Type.Array(Comment),
+    batches: Type.Array(Batch),
+});
+export function stateDirectory() {
+    return resolve(process.env.PEAR_REVIEW_STATE_DIR ||
+        join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "pear-review"));
+}
+export function openState(s) {
+    const dir = stateDirectory();
+    // Check the resolved ancestor before making any directories inside the reviewed tree.
+    outside(dir, s.root);
+    const file = join(dir, hash(JSON.stringify([s.root, s.branch, s.base])) + ".json");
+    const disk = atomicFile(file), last = disk.raw;
+    const data = last === undefined
+        ? {
+            version: 1,
+            root: s.root,
+            branch: s.branch,
+            base: s.base,
+            revision: "",
+            examined: [],
+            resolved: [],
+            comments: [],
+            batches: [],
+        }
+        : JSON.parse(last);
+    if (!Value.Check(Schema, data) ||
+        data.root !== s.root ||
+        data.branch !== s.branch ||
+        data.base !== s.base)
+        throw Error(`Incompatible state; left untouched: ${file}`);
+    for (const b of data.batches)
+        if (b.status === "queued" || b.status === "running")
+            b.status = "interrupted";
+    return {
+        file,
+        data,
+        save() {
+            disk.write(JSON.stringify(data));
+        },
+    };
+}
+export function draft(snap, section, text, kind, thread = randomUUID()) {
+    const refs = [...section.primary, ...section.related]
+        .map((id) => snap.regions.find((r) => r.id === id))
+        .filter(Boolean);
+    return {
+        id: randomUUID(),
+        thread,
+        section: section.id,
+        title: section.title,
+        anchors: section.primary,
+        revision: snap.revision,
+        comparison: snap.comparison,
+        evidence: [
+            section.before,
+            section.after,
+            ...refs.map((r) => r.label + "\n" + r.patch.slice(0, 1800)),
+        ]
+            .join("\n")
+            .slice(0, 12000),
+        text,
+        kind,
+    };
+}
+// A merge has a unique destination when it contains every original primary hunk.
+// A partial overlap (including most splits) is not enough to move a discussion.
+export function destination(n, rows) {
+    if (rows.some((row) => row.id === n.section))
+        return n.section;
+    if (!n.anchors?.length)
+        return;
+    const candidates = rows.filter((row) => !row.id.startsWith("unassigned:") &&
+        n.anchors.every((id) => row.primary.includes(id)));
+    return candidates.length === 1 ? candidates[0].id : undefined;
+}
+export function freeze(r, session, selected) {
+    if (r.batches.some((b) => ["running", "queued"].includes(b.status)))
+        throw Error("A batch is already pending.");
+    const notes = r.comments.filter((c) => !c.batch && selected.has(c.id));
+    if (!notes.length || notes.length !== selected.size)
+        throw Error("No unsent drafts.");
+    const b = {
+        id: randomUUID(),
+        status: "queued",
+        session,
+        comments: notes.map((n) => n.id),
+    };
+    r.batches.push(b);
+    for (const n of notes)
+        n.batch = b.id;
+    return b;
+}
+export function answer(r, batch, id, text) {
+    const b = r.batches.find((b) => b.id === batch && ["queued", "running"].includes(b.status));
+    const n = r.comments.find((c) => c.batch === batch && c.id === id);
+    if (!b?.comments.includes(id) || !n)
+        throw Error("Unknown or inactive batch/comment pair.");
+    if (n.answer && n.answer !== text)
+        throw Error("Already answered.");
+    if (!text.trim())
+        throw Error("Empty answer.");
+    if (!n.answer)
+        n.unread = true;
+    n.answer = text;
+    b.status = "running";
+}
