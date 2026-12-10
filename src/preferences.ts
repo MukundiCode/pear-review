@@ -44,7 +44,7 @@ export function preferences(root: string) {
             Object.entries(p.bindings).some(
               ([name, key]) =>
                 !/^alt\+[a-z]$/.test(name) ||
-                (key !== "t" && !actions.some((a) => a[2] === key)),
+                (key !== "A" && key !== "t" && !actions.some((a) => a[2] === key)),
             )
           )
             throw Error(
@@ -52,7 +52,7 @@ export function preferences(root: string) {
             );
           // An alias for the retired discussion pane must not invalidate other preferences.
           p.bindings = Object.fromEntries(
-            Object.entries(p.bindings).filter(([, key]) => key !== "t"),
+            Object.entries(p.bindings).filter(([, key]) => key !== "t" && key !== "A"),
           );
           continue;
         }

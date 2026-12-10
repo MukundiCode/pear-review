@@ -1,4 +1,6 @@
-# Pear Review: technical handoff for a release discussion
+# Archive: Pear Review technical handoff
+
+Historical snapshot only, including the adjacent PDF and diagrams. Commands, source paths and verification claims below describe an earlier release candidate. For the supported workflow, see the [current README](../../../README.md).
 
 **What ships today:** Pear is a keyboard-first review tool for a local Git worktree. Its unit of review is a *pear*: a set of hunks that implement one behavior, even when they live in different files. A reviewer can read the proposed before/after explanation, inspect the actual diff, ask the launching Pi agent a question in place, then explicitly request an edit. A pear is neither a commit nor a change to the Git index. The grouping is an interpretation; the captured patch is the evidence.
 

@@ -423,7 +423,7 @@ export function askCard(
       ? (inactive ? " " : inv(" ")) +
         dim(
           clip(
-            !e.ask ? "Describe the edit…" : e.chat ? "Follow-up…" : "Ask…",
+            !e.ask ? "Describe the task…" : e.chat ? "Follow-up…" : "Ask…",
             inputWidth - 1,
           ),
         )

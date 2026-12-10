@@ -22,28 +22,36 @@ export function explanation(text: string, width: number, expanded: boolean) {
   return [lines[0], lines[1], [...words, marker].join(" ")];
 }
 
+export function threadIndex(rows: Section[], comments: Note[]) {
+  const byPear = new Map<string | undefined, Map<string, Note[]>>();
+  for (const n of comments) {
+    const dest = destination(n, rows);
+    if (!byPear.has(dest)) byPear.set(dest, new Map());
+    const threads = byPear.get(dest)!;
+    if (!threads.has(n.thread)) threads.set(n.thread, []);
+    threads.get(n.thread)!.push(n);
+  }
+  return byPear;
+}
+
 export function pearActivity(
   rows: Section[],
   comments: Note[],
   resolved: string[],
 ) {
-  const byPear = new Map<string, Note[]>(),
+  const byPear = threadIndex(rows, comments),
     done = new Set(resolved);
-  for (const n of comments) {
-    const id = destination(n, rows);
-    if (!id) continue;
-    if (!byPear.has(id)) byPear.set(id, []);
-    byPear.get(id)!.push(n);
-  }
   return rows.map(({ id }) => {
-    const notes = byPear.get(id) ?? [];
+    const notes = [...(byPear.get(id)?.values() ?? [])].flat();
     return {
       status:
         notes.length && notes.every((n) => done.has(n.thread))
           ? "✓"
-          : notes.some((n) => n.answer && !done.has(n.thread))
-            ? "◐"
-            : "●",
+          : notes.some((n) => n.unread)
+            ? "✦"
+            : notes.some((n) => n.answer && !done.has(n.thread))
+              ? "◐"
+              : "●",
       answered: new Set(
         notes
           .filter((n) => n.kind === "Question" && n.answer)
@@ -161,6 +169,7 @@ export function cardViewport(
   width: number,
   height: number,
   render: (index: number) => string[],
+  onBadge?: (index: number, offset: number) => void,
 ) {
   const first = Math.max(
     0,
@@ -169,6 +178,7 @@ export function cardViewport(
   const lines: string[] = [];
   for (let i = first; i < indices.length && lines.length < height; i++) {
     if (i !== first) lines.push(dim("─".repeat(width)));
+    if (lines.length + 1 < height) onBadge?.(indices[i], lines.length + 1);
     lines.push(...render(indices[i]));
   }
   return lines.slice(0, height);

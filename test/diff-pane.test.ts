@@ -516,7 +516,7 @@ test("right-aligned statuses project saved replies and reviewer resolution, not 
   );
   n.unread = true;
   n.answer = "Answer";
-  assert.equal(activity().status, "◐");
+  assert.equal(activity().status, "✦");
   delete n.unread;
   assert.equal(activity().status, "◐");
   assert.equal(activity(["thread"]).status, "✓");

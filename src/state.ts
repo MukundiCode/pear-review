@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { atomicFile, outside } from './storage.ts';
+import { atomicFile, outside } from "./storage.ts";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { hash, type Snapshot } from "./git.ts";
 import { AnalysisSchema, type Section } from "./analysis.ts";
+
+import { OutcomeSchema } from "./agent.ts";
 
 const S = Type.String(),
   ss = Type.Array(S),
@@ -24,11 +26,14 @@ const Comment = Type.Object({
   revision: S,
   comparison: S,
   evidence: S,
-  target: Type.Optional(Type.Object({ path: S, region: S, start: S, end: S, excerpt: S })),
+  target: Type.Optional(
+    Type.Object({ path: S, region: S, start: S, end: S, excerpt: S }),
+  ),
   kind: Kind,
   text: S,
   batch: optional,
   answer: optional,
+  outcome: Type.Optional(OutcomeSchema),
   unread: Type.Optional(Type.Boolean()),
 });
 const Batch = Type.Object({
@@ -53,6 +58,7 @@ const Schema = Type.Object({
   regroup: Type.Optional(S),
   analysis: Type.Optional(AnalysisSchema),
   analysisSession: optional,
+  analysisProducer: optional,
   examined: ss,
   resolved: ss,
   comments: Type.Array(Comment),
@@ -61,21 +67,25 @@ const Schema = Type.Object({
 export type Review = Static<typeof Schema>;
 export type Note = Static<typeof Comment>;
 export type Intent = Note["kind"];
-export function openState(s: Snapshot) {
-  const dir = resolve(
+export function stateDirectory() {
+  return resolve(
     process.env.PEAR_REVIEW_STATE_DIR ||
       join(
         process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"),
-        "pear-review"
-      )
+        "pear-review",
+      ),
   );
+}
+export function openState(s: Snapshot) {
+  const dir = stateDirectory();
   // Check the resolved ancestor before making any directories inside the reviewed tree.
   outside(dir, s.root);
   const file = join(
     dir,
-    hash(JSON.stringify([s.root, s.branch, s.base])) + ".json"
+    hash(JSON.stringify([s.root, s.branch, s.base])) + ".json",
   );
-  const disk = atomicFile(file), last = disk.raw;
+  const disk = atomicFile(file),
+    last = disk.raw;
   const data: Review =
     last === undefined
       ? {
@@ -113,7 +123,7 @@ export function draft(
   section: Section,
   text: string,
   kind: Intent,
-  thread = randomUUID() as string
+  thread = randomUUID() as string,
 ): Note {
   const refs = [...section.primary, ...section.related]
     .map((id) => snap.regions.find((r) => r.id === id)!)
@@ -145,15 +155,20 @@ export function destination(n: Note, rows: Section[]): string | undefined {
   const candidates = rows.filter(
     (row) =>
       !row.id.startsWith("unassigned:") &&
-      n.anchors!.every((id) => row.primary.includes(id))
+      n.anchors!.every((id) => row.primary.includes(id)),
   );
   return candidates.length === 1 ? candidates[0].id : undefined;
 }
-export function freeze(r: Review, session: string, selected?: ReadonlySet<string>) {
+export function freeze(
+  r: Review,
+  session: string,
+  selected: ReadonlySet<string>,
+) {
   if (r.batches.some((b) => ["running", "queued"].includes(b.status)))
     throw Error("A batch is already pending.");
-  const notes = r.comments.filter((c) => !c.batch && (!selected || selected.has(c.id)));
-  if (!notes.length) throw Error("No unsent drafts.");
+  const notes = r.comments.filter((c) => !c.batch && selected.has(c.id));
+  if (!notes.length || notes.length !== selected.size)
+    throw Error("No unsent drafts.");
   const b: Review["batches"][number] = {
     id: randomUUID(),
     status: "queued",
@@ -166,7 +181,7 @@ export function freeze(r: Review, session: string, selected?: ReadonlySet<string
 }
 export function answer(r: Review, batch: string, id: string, text: string) {
   const b = r.batches.find(
-    (b) => b.id === batch && ["queued", "running"].includes(b.status)
+    (b) => b.id === batch && ["queued", "running"].includes(b.status),
   );
   const n = r.comments.find((c) => c.batch === batch && c.id === id);
   if (!b?.comments.includes(id) || !n)

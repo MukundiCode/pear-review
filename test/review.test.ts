@@ -11,11 +11,211 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { capture } from "../src/git.ts";
-import { validate, sections } from "../src/analysis.ts";
+import { capture, initialBase } from "../src/git.ts";
+import { validate, sections, sectionId } from "../src/analysis.ts";
 import { destination, draft, answer, freeze, openState } from "../src/state.ts";
-import { ReviewSession } from "../src/review.ts";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+import { createScreen } from "../src/screen.ts";
+import { stripVTControlCharacters } from "node:util";
+import { setTimeout as wait } from "node:timers/promises";
+import { viewState } from "../src/view-state.ts";
+import { fakeAgent } from "./fake-agent.ts";
+import { ReviewController } from "../src/controller.ts";
+
+// Frozen v1 wire fields (only the disposable comparison identity is substituted).
+test("v1 compatibility: history, unfinished delivery, legacy notes and independent composition", async (t) => {
+  const f = fixture(),
+    dir = mkdtempSync(join(tmpdir(), "pear-v1-"));
+  process.env.PEAR_REVIEW_STATE_DIR = dir;
+  t.after(() => {
+    delete process.env.PEAR_REVIEW_STATE_DIR;
+    f.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  f.git("branch", "-m", "legacy"); // Open the working comparison holding the v1 history.
+  f.put("new", "new");
+  const s = await capture(f.dir),
+    file = openState(s).file;
+  const base = {
+    section: "old",
+    title: "Old pear",
+    revision: "older",
+    comparison: "old comparison",
+    evidence: "saved evidence",
+    kind: "Question",
+  };
+  const comments = [
+    {
+      ...base,
+      id: "line",
+      thread: "line-thread",
+      text: "Why line?",
+      answer: "Line answer",
+      unread: true,
+      batch: "done",
+      target: {
+        path: "a",
+        region: "a1",
+        start: "-2",
+        end: "3",
+        excerpt: "-old\n+new",
+      },
+    },
+    {
+      ...base,
+      id: "whole",
+      thread: "pear:older:old",
+      text: "Why group?",
+      answer: "Whole answer",
+      batch: "done",
+    },
+    {
+      ...base,
+      id: "edit",
+      thread: "e",
+      text: "Change later",
+      kind: "Edit request",
+    },
+    {
+      ...base,
+      id: "old-report",
+      thread: "old-edit",
+      kind: "Edit request",
+      text: "Earlier edit",
+      answer: "No detail",
+      batch: "done",
+    },
+    { ...base, id: "legacy", thread: "q", text: "Earlier question" },
+    {
+      ...base,
+      id: "regroup",
+      thread: "g",
+      text: "Reorganize",
+      kind: "Regroup",
+      batch: "pending",
+    },
+  ];
+  const old = {
+    version: 1,
+    root: s.root,
+    branch: s.branch,
+    base: s.base,
+    revision: s.revision,
+    analysisSession: "fixture",
+    analysis: { summary: "legacy", sections: [] },
+    examined: ["old"],
+    resolved: ["pear:older:old"],
+    comments,
+    batches: [
+      {
+        id: "done",
+        comments: ["line", "whole", "old-report"],
+        status: "completed",
+        session: "legacy",
+      },
+      {
+        id: "pending",
+        comments: ["regroup"],
+        status: "running",
+        session: "legacy",
+      },
+    ],
+  };
+  writeFileSync(file, JSON.stringify(old));
+  const composition = {
+    revision: "older",
+    pear: "old",
+    section: "old",
+    file: "",
+    detail: false,
+    ask: true,
+    text: "still typing",
+    caret: 4,
+  };
+  writeFileSync(
+    file + ".view",
+    JSON.stringify({ version: 1, editors: { old: composition }, folds: {} }),
+  );
+  assert.deepEqual(viewState(file).data.editors.old, composition);
+  const loaded = openState(s).data;
+  assert.deepEqual(loaded.comments, comments);
+  assert.deepEqual(loaded.resolved, old.resolved);
+  assert.equal(loaded.batches[1].status, "interrupted");
+  await assert.rejects(
+    new ReviewController(
+      s,
+      fakeAgent(() => {
+        throw Error("fixture refusal");
+      }),
+    ).refresh(),
+    /fixture refusal/,
+  );
+  assert.equal(readFileSync(file, "utf8"), JSON.stringify(old));
+  // Even a native cache from before the writing skill must be regenerated once.
+  writeFileSync(file, JSON.stringify({ ...old, analysisProducer: "pear/group-v1" }));
+  const agent = fakeAgent(() => '{"summary":"native","sections":[]}');
+  await new ReviewController(s, agent).refresh();
+  const fresh = new ReviewController(
+    s,
+    fakeAgent(() => {
+      throw Error("cache miss");
+    }),
+  );
+  await fresh.refresh();
+  assert.equal(fresh.analysis.summary, "native");
+  assert.deepEqual(fresh.data.comments, comments);
+  assert.deepEqual(fresh.data.resolved, old.resolved);
+  unlinkSync(join(f.dir, "new")); // No current pear, every old turn is unmatched.
+  const prev = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = join(dir, "config");
+  const screen = await createScreen(
+    f.dir,
+    fakeAgent(() => {
+      assert.fail("unexpected dispatch");
+    }),
+    { name: "Pi", version: "fixture" },
+    () => {},
+    () => {},
+  );
+  try {
+    const paint = () =>
+      stripVTControlCharacters(screen.frame(70, 22).join("\n"));
+    const key = (s: string) => {
+      for (const ch of s)
+        screen.handle(ch, {
+          name:
+            ch === "\r"
+              ? "return"
+              : ch === "\x1b"
+                ? "escape"
+                : ch.toLowerCase(),
+        });
+    };
+    for (let i = 0; i < 300 && paint().includes("Grouping changes"); i++)
+      await wait(10);
+    assert.doesNotMatch(paint(), /Grouping changes/);
+    key("JWhy line?");
+    assert.equal(openState(s).data.comments[0].unread, true);
+    key("\r");
+    assert.match(paint(), /Answer: Line answer/);
+    assert.match(paint(), /Before 2 → After 3/);
+    assert.equal(openState(s).data.comments[0].unread, undefined);
+    key("\x1bEarlier edit\r");
+    assert.match(paint(), /Agent report · unclassified: No detail/);
+    key("\x1bEarlier question\r");
+    assert.match(paint(), /Unsent · local only/);
+    key("\x1bReorganize\r");
+    assert.match(paint(), /Outcome unknown/);
+    assert.deepEqual(
+      openState(s).data.batches.map((b) => b.id),
+      ["done", "pending"],
+    );
+  } finally {
+    screen.dispose();
+    if (prev === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = prev;
+  }
+});
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "pear-git-"));
@@ -39,6 +239,30 @@ function fixture() {
     dispose: () => rmSync(dir, { force: true, recursive: true }),
   };
 }
+test("initial comparison prefers master, then main, without changing explicit working captures", async (t) => {
+  const f = fixture();
+  t.after(f.dispose);
+  f.git("switch", "-c", "feature");
+  f.put("price.ts", "committed\n");
+  f.git("commit", "-am", "feature change");
+  f.put("price.ts", "uncommitted\n");
+  const initial = () => capture(f.dir, initialBase);
+  const snap = await initial();
+  assert.equal(snap.base, "refs/heads/main");
+  assert.equal(snap.files.get("price.ts"), "committed\n");
+  f.git("update-ref", "refs/remotes/origin/master", "main");
+  assert.equal((await initial()).base, "refs/remotes/origin/master");
+  f.git("branch", "master", "main");
+  assert.equal((await initial()).base, "refs/heads/master");
+  assert.equal((await capture(f.dir)).files.get("price.ts"), "uncommitted\n");
+  f.git("restore", "price.ts");
+  f.git("switch", "--orphan", "unborn");
+  assert.equal((await initial()).base, "");
+  f.git("commit", "--allow-empty", "-m", "unrelated history");
+  assert.equal((await initial()).base, "");
+  await assert.rejects(capture(f.dir, "refs/heads/master"), /no common ancestor/);
+});
+
 test("unborn branch and index-only changes compare the final saved files", async () => {
   const f = fixture();
   try {
@@ -96,12 +320,12 @@ test("staged + unstaged and untracked on base; committed revision never reads di
     f.put("app.ts", "dirty caller");
     assert.equal(
       (await capture(f.dir, "refs/heads/main")).revision,
-      c.revision
+      c.revision,
     );
     assert(
       (await capture(f.dir)).regions.some(
-        (r) => r.path === "app.ts" && !r.context
-      )
+        (r) => r.path === "app.ts" && !r.context,
+      ),
     );
   } finally {
     f.dispose();
@@ -117,7 +341,19 @@ test("validate references, unique primary coverage, linked section bounds and vi
       a = { summary: "Summary", sections: [desc([ids[0]])] };
     assert.equal(
       sections(s, validate(a, s.regions))[1].title,
-      "Unassigned changes"
+      "Unassigned changes",
+    );
+    const minimal = {
+      title: "Minimal",
+      before: "old",
+      after: "new",
+      rationale: "reason",
+      primary: ids,
+    };
+    assert.deepEqual(
+      validate({ summary: "", sections: [minimal] }, s.regions).sections[0]
+        .related,
+      [],
     );
     for (const sections of [
       [desc(["bogus"])],
@@ -147,74 +383,54 @@ test("durable drafts, frozen correlation, interrupted restart, stale state, regr
       });
     r.comments.push(
       draft(s, rows[0], "Why?", "Question"),
-      draft(s, rows[1], "Change it", "Edit request")
+      draft(s, rows[1], "Change it", "Edit request"),
     );
     store.save();
     assert.deepEqual(openState(s).data.comments, r.comments);
-    const b = freeze(r, "session");
+    const selected = new Set(r.comments.map((n) => n.id));
+    const b = freeze(r, "session", selected);
     const late = draft(s, rows[0], "Later", "Question");
     r.comments.push(late);
-    assert.throws(() => freeze(r, "session"));
+    assert.throws(() => freeze(r, "session", selected));
     assert.throws(() => answer(r, b.id, late.id, "wrong"));
     answer(r, b.id, b.comments[1], "Done");
     answer(r, b.id, b.comments[0], "Because");
     assert.deepEqual(
       r.comments.map((n) => n.answer),
-      ["Because", "Done", undefined]
+      ["Because", "Done", undefined],
     );
     store.save();
     const reopened = openState(s);
     assert.equal(reopened.data.batches[0].status, "interrupted");
     assert(!reopened.data.comments[2].batch);
     assert(!r.resolved.length);
-    const mock = {
-      model: { contextWindow: 64000 },
-      modelRegistry: {
-        complete: async () => ({
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                summary: "Regrouped",
-                sections: [desc(ids)],
-              }),
-            },
-          ],
-        }),
-      },
-    } as unknown as ExtensionContext;
-    const review = new ReviewSession(s);
-    await review.refresh(mock);
+    const review = new ReviewController(
+      s,
+      fakeAgent(() =>
+        JSON.stringify({ summary: "Regrouped", sections: [desc(ids)] }),
+      ),
+    );
+    await review.refresh();
     assert.equal(review.analysis.sections.length, 1);
     assert.equal(review.rows[0].id === r.comments[0].section, false);
     assert.equal(review.data.comments.length, 3);
     assert.equal(
       destination(review.data.comments[0], review.rows),
-      review.rows[0].id
+      review.rows[0].id,
     );
     assert.equal(
       destination(draft(s, review.rows[0], "Why merge?", "Question"), rows),
-      undefined
+      undefined,
     );
     review.data.examined = [review.rows[0].id];
-    review.save();
+    review.store.save();
     f.put("price.ts", "newer");
     const newer = await capture(f.dir);
-    const next = {
-      ...mock,
-      modelRegistry: {
-        complete: async () => ({
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({ summary: "New", sections: [] }),
-            },
-          ],
-        }),
-      },
-    } as unknown as ExtensionContext;
-    await review.refresh(next);
-    assert.deepEqual(review.data.examined, []);
+    review.agent = fakeAgent(() =>
+      JSON.stringify({ summary: "New", sections: [] }),
+    );
+    await review.refresh();
+    assert.deepEqual(review.data.examined, [sectionId(ids)]);
     assert.equal(review.data.revision, newer.revision);
     assert.equal(review.data.comments[0].revision, s.revision);
     writeFileSync(store.file, '{"version":77}');
@@ -233,23 +449,14 @@ test("source mutation while model runs cannot publish analysis as current", asyn
   process.env.PEAR_REVIEW_STATE_DIR = dir;
   try {
     f.put("price.ts", "two");
-    const view = new ReviewSession(await capture(f.dir));
-    const ctx = {
-      model: { contextWindow: 32000 },
-      modelRegistry: {
-        complete: async () => {
-          f.put("price.ts", "three");
-          return {
-            content: [
-              { type: "text", text: '{"summary":"old","sections":[]}' },
-            ],
-          };
-        },
-      },
-    } as unknown as ExtensionContext;
-    await view.refresh(ctx);
-    assert(view.stale);
-    assert.match(view.notice, /changed during analysis/);
+    const view = new ReviewController(
+      await capture(f.dir),
+      fakeAgent(() => {
+        f.put("price.ts", "three");
+        return '{"summary":"old","sections":[]}';
+      }),
+    );
+    await assert.rejects(view.refresh(), /changed during grouping/);
     assert.notEqual(view.data.analysis?.summary, "old");
   } finally {
     delete process.env.PEAR_REVIEW_STATE_DIR;

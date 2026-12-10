@@ -9,6 +9,7 @@ import {
 import { createScreen } from "../../screen.ts";
 import { clean } from "../../diff-pane.ts";
 import { piAgent } from "./agent.ts";
+import { registerTodoExport, saveTodo, todoPath } from "./todos.ts";
 
 type Screen = Awaited<ReturnType<typeof createScreen>>;
 function input(screen: Screen, data: string) {
@@ -35,6 +36,7 @@ function input(screen: Screen, data: string) {
   });
 }
 export function registerPear(pi: ExtensionAPI) {
+  registerTodoExport(pi);
   const bind = piAgent(pi);
   let screen: Screen | undefined,
     mounting = false,
@@ -86,12 +88,23 @@ export function registerPear(pi: ExtensionAPI) {
             release();
             done();
           };
-          if (!screen && !loading) {
+          if (screen)
+            void screen.remount(ctx.cwd).catch((e) => {
+              if (gen === generation && id === mountId)
+                ctx.ui.notify(`Cannot revalidate Pear: ${e}`, "error");
+            });
+          else if (!loading) {
             loading = true;
             void createScreen(
               ctx.cwd,
               agent,
-              { name: "Pi", version: VERSION, viewInfo: () => viewInfo?.() ?? "View closed" },
+              {
+                name: "Pi",
+                version: VERSION,
+                todoPath: todoPath(agent.binding.session),
+                saveTodo: (todo) => saveTodo(pi, ctx, todo),
+                viewInfo: () => viewInfo?.() ?? "View closed",
+              },
               () => {
                 if (gen === generation) repaint?.();
               },
@@ -168,7 +181,9 @@ export function registerPear(pi: ExtensionAPI) {
           });
           viewInfo = () => {
             const bounds = overlay.getBounds();
-            const span = bounds ? `rows ${bounds.row + 1}–${bounds.row + bounds.height} of ${tui.terminal.rows}` : 'no painted bounds';
+            const span = bounds
+              ? `rows ${bounds.row + 1}–${bounds.row + bounds.height} of ${tui.terminal.rows}`
+              : "no painted bounds";
             return `View: viewport overlay · ${tui.mode} · ${span}`;
           };
           return dialog;

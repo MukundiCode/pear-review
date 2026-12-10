@@ -128,8 +128,21 @@ async function working(root: string, path: string): Promise<Content> {
   }
 }
 
-/** Empty base means HEAD to the final saved worktree. All committed reads use pinned objects. */
-export async function capture(cwd: string, base = ""): Promise<Snapshot> {
+// Prefer local branches, then origin, then other remote-tracking branches of the same name.
+function preferredBase(refs: string[]) {
+  for (const name of ["master", "main"]) {
+    for (const ref of [`refs/heads/${name}`, `refs/remotes/origin/${name}`])
+      if (refs.includes(ref)) return ref;
+    const remotePattern = new RegExp(`^refs/remotes/[^/]+/${name}$`);
+    const remote = refs.find((ref) => remotePattern.test(ref));
+    if (remote) return remote;
+  }
+  return "";
+}
+
+/** Only a new review auto-selects a base. An empty string always means working tree. */
+export const initialBase = Symbol("initial comparison");
+export async function capture(cwd: string, selection: string | typeof initialBase = ""): Promise<Snapshot> {
   const root = await realpath(
     (await git(cwd, "rev-parse", "--show-toplevel")).toString().trimEnd()
   );
@@ -140,20 +153,29 @@ export async function capture(cwd: string, base = ""): Promise<Snapshot> {
       .trim();
   } catch (error) {
     if ((error as { code?: number }).code !== 1) throw error;
-    if (base)
+    if (selection !== initialBase && selection)
       throw Error("No commits on this branch yet. Use uncommitted review.");
     head = "unborn";
   }
   const branch =
     (await git(root, "branch", "--show-current")).toString().trim() ||
     `detached:${head}`;
-  if (base && !(await branches(root)).includes(base))
+  const refs = selection && head !== "unborn" ? await branches(root) : [];
+  let base = selection === initialBase ? preferredBase(refs) : selection;
+  if (base && !refs.includes(base))
     throw Error("Choose an existing local or remote-tracking branch.");
-  const from = base
-    ? (await git(root, "merge-base", head, base)).toString().trim()
-    : head === "unborn"
-    ? (await git(root, "hash-object", "-t", "tree", devNull)).toString().trim()
-    : head;
+  let from = head;
+  if (base) {
+    try {
+      from = (await git(root, "merge-base", head, base)).toString().trim();
+    } catch (error) {
+      if ((error as { code?: number }).code !== 1) throw error;
+      if (selection !== initialBase) throw Error("These branches have no common ancestor.");
+      base = "";
+    }
+  } else if (head === "unborn") {
+    from = (await git(root, "hash-object", "-t", "tree", devNull)).toString().trim();
+  }
   const raw = parts(
     await git(
       root,

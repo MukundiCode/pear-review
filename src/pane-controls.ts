@@ -3,6 +3,7 @@ import type { Preferences } from "./preferences.ts";
 export const groups = ["File", "View", "Navigate", "Agent", "Help"] as const;
 export type Group = (typeof groups)[number];
 export const actions = [
+  ["File", "Compare against branch…", "b"],
   ["File", "Files…", "F"],
   ["File", "Copy path/location", "Y"],
   ["File", "Copy selected code or answer", "y"],
@@ -25,7 +26,9 @@ export const actions = [
   ["Navigate", "Filter pears…", "g"],
   ["Navigate", "Clear filter", "G"],
   ["Agent", "Ask", "?"],
-  ["Agent", "Prepare / apply edits…", "A"],
+  ["Agent", "Add session task…", "&"],
+  ["Agent", "Pear threads…", "H"],
+  ["Agent", "All review history…", "J"],
   ["Agent", "Unsent compositions…", "U"],
   ["Agent", "Connection status", "I"],
   ["Help", "Keybindings", "K"],

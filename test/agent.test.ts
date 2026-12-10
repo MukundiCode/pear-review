@@ -1,4 +1,8 @@
 import test from "node:test";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { registerTodoExport, saveTodo } from "../src/integrations/pi/todos.ts";
 import assert from "node:assert/strict";
 import type {
   ExtensionAPI,
@@ -6,10 +10,23 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { piAgent } from "../src/integrations/pi/agent.ts";
 import {
-  decodeResult,
   NotDispatched,
   type AgentRequest,
 } from "../src/agent.ts";
+
+import entry from "../src/index.ts";
+
+test("package entry registers only native command and result tool", () => {
+  const commands: string[] = [],
+    tools: string[] = [];
+  entry({
+    on() {},
+    registerCommand: (name: string) => commands.push(name),
+    registerTool: (t: { name: string }) => tools.push(t.name),
+  } as unknown as ExtensionAPI);
+  assert.deepEqual(commands, ["pear"]);
+  assert.deepEqual(tools, ["pear_result"]);
+});
 
 function fixture(session: string) {
   const hooks = new Map<string, Function>();
@@ -42,6 +59,7 @@ function fixture(session: string) {
     kind: "ask",
     revision: "rev",
     comparison: "work",
+    comparisonMode: "working",
     binding: agent.binding,
     question: {
       id: "note",
@@ -83,6 +101,49 @@ test("two bound conversations: scoped tool guard, result before settlement, dupl
   });
   assert.equal(a.emit("tool_call", { toolName: "write" }), undefined);
 });
+test("Group embeds the packaged writing skill before captured evidence in either comparison", async () => {
+  const skill = readFileSync(new URL("../skills/pear-explain-changes/SKILL.md", import.meta.url), "utf8");
+  for (const comparisonMode of ["working", "committed"] as const) {
+    const a = fixture(comparisonMode);
+    const req: AgentRequest = { ...a.ask, comparisonMode, kind: "group", regions: [] };
+    const result = a.agent.run(req);
+    const content = a.last().content;
+    assert.ok(content.includes(skill));
+    assert.ok(content.indexOf(skill) < content.indexOf(`Call pear_result with id ${req.id}`));
+    assert.ok(content.endsWith("Captured regions:\n[]"));
+    await a.call(req.id, '{"summary":"","sections":[]}');
+    a.emit("agent_settled");
+    await result;
+  }
+});
+
+test("committed Group and Ask block all live inspection until settlement", async () => {
+  for (const kind of ["group", "ask"] as const) {
+    const a = fixture(kind);
+    const request = { ...a.ask, comparisonMode: "committed" as const };
+    const result = a.agent.run(
+      kind === "ask" ? request : { ...request, kind, regions: [] },
+    );
+    for (const toolName of [
+      "read",
+      "grep",
+      "find",
+      "ls",
+      "bash",
+      "edit",
+      "write",
+    ])
+      assert.ok(a.emit("tool_call", { toolName }).block);
+    assert.equal(a.emit("tool_call", { toolName: "pear_result" }), undefined);
+    await a.call(
+      a.ask.id,
+      kind === "ask" ? "answer" : '{"summary":"","sections":[]}',
+    );
+    a.emit("agent_settled");
+    await result;
+  }
+});
+
 test("tree/reload, abort and ambiguous dispatch do not replay or deliver late results", async () => {
   const a = fixture("first");
   const f = a.agent.run(a.ask);
@@ -106,24 +167,42 @@ test("tree/reload, abort and ambiguous dispatch do not replay or deliver late re
   a.emit("session_shutdown");
   assert.equal(replacement.status(), "disconnected");
 });
-test("apply result must cover all and only the frozen edit ids before updating any thread", () => {
-  const { ask } = fixture("one");
-  assert.equal(ask.kind, "ask");
-  if (ask.kind !== "ask") throw Error();
-  const r: AgentRequest = {
-    ...ask,
-    kind: "apply",
-    edits: [ask.question, { ...ask.question, id: "other" }],
-    workRevision: "work",
-  };
-  for (const raw of [
-    "null",
-    "[]",
-    "{}",
-    '{"note":"one"}',
-    '{"note":"one","other":2}',
-    '{"note":"one","other":"two","extra":"extra"}',
-  ])
-    assert.throws(() => decodeResult(r, raw));
-  assert.equal(decodeResult(r, '{"note":"one","other":"two"}').kind, "apply");
+test("export only this session's tasks on quit, including after a reload", (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "pear-todos-")), root = join(tmp, "work");
+  mkdirSync(root);
+  const previous = process.env.PEAR_REVIEW_STATE_DIR;
+  process.env.PEAR_REVIEW_STATE_DIR = join(tmp, "state");
+  t.after(() => {
+    if (previous === undefined) delete process.env.PEAR_REVIEW_STATE_DIR;
+    else process.env.PEAR_REVIEW_STATE_DIR = previous;
+    rmSync(tmp, { recursive: true, force: true });
+  });
+  const entries: unknown[] = [];
+  let shutdown!: Function, session = "first";
+  const ctx = { sessionManager: { getSessionId: () => session, getEntries: () => entries } } as unknown as ExtensionContext;
+  const pi = {
+    on: (_: string, fn: Function) => { shutdown = fn; },
+    appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data, id: String(entries.length) }),
+  } as unknown as ExtensionAPI;
+  registerTodoExport(pi);
+  const task = { root, revision: "revision", comparison: "main", pear: "Pricing", location: "price.ts: 1 → 3", text: "Fix rounding" };
+  const path = saveTodo(pi, ctx, task);
+  shutdown({ reason: "reload" }, ctx);
+  assert.equal(existsSync(path), false);
+  registerTodoExport(pi);
+  session = "fork";
+  shutdown({ reason: "quit" }, ctx);
+  assert.equal(existsSync(path), false);
+  session = "first";
+  shutdown({ reason: "quit" }, ctx);
+  const md = readFileSync(path, "utf8");
+  assert.match(md, /- \[ \] Fix rounding/);
+  assert.match(md, /price\.ts: 1 → 3 · Pricing/);
+  writeFileSync(path, md.replace("[ ]", "[x]"));
+  saveTodo(pi, ctx, { ...task, text: "Check taxes", location: "Whole pear" });
+  shutdown({ reason: "quit" }, ctx);
+  const updated = readFileSync(path, "utf8");
+  assert.match(updated, /- \[x\] Fix rounding/);
+  assert.match(updated, /- \[ \] Check taxes/);
+  assert.equal(updated.split("Fix rounding").length, 2);
 });

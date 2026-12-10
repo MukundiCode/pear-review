@@ -4,11 +4,13 @@ import { answer, draft, freeze, openState, type Note } from "./state.ts";
 
 import { randomUUID } from "node:crypto";
 import {
-  NotDispatched,
   sameBinding,
   type Agent,
   type AgentRequest,
 } from "./agent.ts";
+
+// v2 explanations use the bundled pear-explain-changes skill.
+const GROUP_PRODUCER = "pear/group-v2";
 
 export class ReviewController {
   snap: Snapshot;
@@ -28,7 +30,6 @@ export class ReviewController {
     return result;
   }
   analysis: Analysis = { summary: "", sections: [] };
-  workRevision = "";
   constructor(snap: Snapshot, agent: Agent) {
     this.snap = snap;
     this.store = openState(snap);
@@ -50,13 +51,13 @@ export class ReviewController {
   }
   async refresh(initial?: Snapshot) {
     const s = initial ?? (await capture(this.snap.root, this.snap.base));
-    if (s.branch !== this.snap.branch)
+    if (s.root !== this.snap.root || s.branch !== this.snap.branch)
       throw Error(
         "The branch changed. Start a new review runtime before refreshing this comparison.",
       );
     this.snap = s;
-    this.workRevision = s.base ? (await capture(s.root)).revision : s.revision;
     if (
+      this.data.analysisProducer === GROUP_PRODUCER &&
       this.data.analysisSession === this.session &&
       this.data.analysis &&
       this.data.revision === s.revision
@@ -80,6 +81,7 @@ export class ReviewController {
         binding: this.agent.binding,
         revision: s.revision,
         comparison: s.comparison,
+        comparisonMode: s.base ? "committed" : "working",
         regions: sent,
       });
       if (result.kind !== "group") throw Error("Expected grouping");
@@ -91,13 +93,13 @@ export class ReviewController {
       throw Error("Review disconnected");
     this.analysis = this.data.analysis = a;
     this.data.revision = s.revision;
+    this.data.analysisProducer = GROUP_PRODUCER;
     this.data.analysisSession = this.session;
     this.store.save();
   }
   add(
     row: Section,
     text: string,
-    edit: boolean,
     target?: Note["target"],
     thread?: string,
   ) {
@@ -105,7 +107,7 @@ export class ReviewController {
       this.snap,
       row,
       text,
-      edit ? "Edit request" : "Question",
+      "Question",
       thread,
     );
     n.target = target;
@@ -113,21 +115,15 @@ export class ReviewController {
     this.store.save();
     return n;
   }
-  async submit(notes: Note[], edit: boolean) {
-    if (
-      !notes.length ||
-      (!edit && notes.length !== 1) ||
-      new Set(notes).size !== notes.length ||
-      notes.some((n) => !this.data.comments.includes(n)) ||
-      notes.some((n) => n.batch || (n.kind === "Edit request") !== edit)
-    )
-      throw Error("Invalid selection");
-    if (edit && notes.some((n) => n.revision !== this.snap.revision))
-      throw Error("Stale request; refresh and draft against the current diff.");
-    const b = freeze(this.data, this.session, new Set(notes.map((n) => n.id)));
+  async submit(n: Note) {
+    if (!this.data.comments.includes(n) || n.batch || n.kind !== "Question")
+      throw Error("Invalid question");
+    if (n.revision !== this.snap.revision || n.comparison !== this.snap.comparison)
+      throw Error("Stale question; refresh and ask against the current diff.");
+    const b = freeze(this.data, this.session, new Set([n.id]));
     this.store.save();
     try {
-      const payload = notes.map((n) => ({
+      const question = {
         id: n.id,
         thread: n.thread,
         pear: n.title,
@@ -135,56 +131,29 @@ export class ReviewController {
         evidence: n.evidence,
         target: n.target,
         request: n.text,
-        history: edit
-          ? undefined
-          : this.data.comments
+        history: this.data.comments
               .filter((p) => p.thread === n.thread && p.id !== n.id && p.answer)
               .slice(-6)
               .map((p) => ({
                 question: p.text.slice(0, 2000),
                 answer: p.answer!.slice(0, 4000),
               })),
-      }));
-      const common = {
+      };
+      const result = await this.run({
+        kind: "ask",
+        question,
         id: b.id,
         binding: this.agent.binding,
         revision: this.snap.revision,
         comparison: this.snap.comparison,
-      };
-      const request: AgentRequest = structuredClone(
-        edit
-          ? {
-              ...common,
-              kind: "apply" as const,
-              workRevision: this.workRevision,
-              edits: payload,
-            }
-          : { ...common, kind: "ask" as const, question: payload[0] },
-      );
-      if (edit) {
-        const current = await capture(this.snap.root, this.snap.base).catch(
-          (e) => {
-            throw new NotDispatched(String(e));
-          },
-        );
-        if (current.revision !== request.revision)
-          throw new NotDispatched(
-            "Stale request; refresh and draft against the current diff.",
-          );
-      }
-      const result = await this.run(request);
-      if (result.kind === "group") throw Error("Unexpected grouping result");
-      for (const n of notes)
-        answer(this.data, b.id, n.id, result.replies[n.id]);
+        comparisonMode: this.snap.base ? "committed" : "working",
+      });
+      if (result.kind !== "ask") throw Error("Unexpected grouping result");
+      answer(this.data, b.id, n.id, result.replies[n.id]);
       b.status = "completed";
     } catch (e) {
-      if (edit && e instanceof NotDispatched) {
-        for (const n of notes) delete n.batch;
-        this.data.batches = this.data.batches.filter((batch) => batch !== b);
-      } else {
-        b.status = "interrupted";
-        b.problem = String(e).slice(0, 500);
-      }
+      b.status = "interrupted";
+      b.problem = String(e).slice(0, 500);
       throw e;
     } finally {
       this.store.save();

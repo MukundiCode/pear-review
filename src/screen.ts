@@ -27,7 +27,8 @@ import {
 import { preferences, defaults, type Preferences } from "./preferences.ts";
 import { themes, useTheme, themedRow } from "./themes.ts";
 import { displayOptions, type DiffLine } from "./diff-pane.ts";
-import { branches, capture } from "./git.ts";
+import { branches, capture, initialBase } from "./git.ts";
+import type { ReviewTodo } from "./integrations/pi/todos.ts";
 import { NotDispatched, type Agent } from "./agent.ts";
 import { ReviewController } from "./controller.ts";
 import {
@@ -49,20 +50,27 @@ import {
   pearCard,
   cardViewport,
   pearActivity,
+  threadIndex,
   pearStats,
 } from "./pear-layout.ts";
 
 export async function createScreen(
   cwd: string,
   agent: Agent,
-  host: { name: string; version: string; viewInfo?: () => string },
+  host: {
+    name: string;
+    version: string;
+    viewInfo?: () => string;
+    todoPath?: string;
+    saveTodo?: (task: ReviewTodo) => string;
+  },
   render: () => void,
   onClose: () => void,
 ) {
   let out = { columns: 80, rows: 24 };
-  const load = async (base: string) =>
+  const load = async (base: string | typeof initialBase) =>
     new ReviewController(await capture(cwd, base), agent);
-  let r = await load(""),
+  let r = await load(initialBase),
     idx = 0,
     pos = 0,
     detail = false,
@@ -72,7 +80,14 @@ export async function createScreen(
     busy = "",
     notice = "",
     ended = false;
-  const prefs = preferences(r.snap.root);
+  let prefs = preferences(r.snap.root);
+  let mountCwd = cwd,
+    mountEpoch = 0,
+    deferredCheck = false,
+    checking = false,
+    stale = "",
+    wrongScope = false;
+  const unavailable = () => (checking ? "Checking capture…" : stale);
   let view = viewState(r.store.file),
     ready = false,
     overlay: Picker | undefined,
@@ -94,7 +109,7 @@ export async function createScreen(
     (availableTheme() !== prefs.value.theme
       ? `Unavailable theme: ${prefs.value.theme}; using Inherit`
       : r.data.batches.at(-1)?.status === "interrupted"
-        ? `Last request interrupted · inspect the transcript before retrying: ${r.data.batches.at(-1)?.problem ?? "no settled result"}`
+        ? `Outcome unknown; inspect the worktree/transcript: ${r.data.batches.at(-1)?.problem ?? "no settled result"}`
         : "");
   let sidebar = prefs.value.sidebar,
     side = prefs.value.layout === "split",
@@ -105,14 +120,53 @@ export async function createScreen(
     explanationOffset = 0,
     explanationLimit = 0,
     explanationPage = 1;
-  let mode: "review" | "input" | "drafts" | "bases" = "review",
+  let mode: "review" | "input" | "bases" = "review",
     entry = "",
     caret = 0,
     ask = false,
     target: Note["target"],
     menu = 0,
-    refs: string[] = [],
-    chosen = new Set<string>();
+    refs: string[] = [];
+  let reading: Note | undefined,
+    readOffset = 0,
+    readLimit = 0,
+    historySection: string | undefined;
+  const location = (n: Pick<Note, "title" | "target">) => {
+    const side = (s: string) =>
+      /^[-−]/.test(s) ? "Before " + s.slice(1) : "After " + s;
+    return n.target
+      ? `${n.target.path}: ${side(n.target.start)} → ${side(n.target.end)}`
+      : `Whole pear: ${n.title}`;
+  };
+  const original = (n: Note) =>
+    [
+      location(n),
+      `${n.comparison} · revision ${n.revision}`,
+      n.text,
+      n.target?.excerpt,
+      n.evidence,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  function openHistory(section?: string) {
+    historySection = section;
+    reading = undefined;
+    const index = threadIndex(r.rows, r.data.comments);
+    const threads = section ? [index.get(section)] : [...index.values()];
+    picker(
+      section ? "Pear threads · select turn" : "All history · select turn",
+      threads
+        .flatMap((group) => [...(group?.values() ?? [])].flat())
+        .map((n) => ({
+          label: `${r.data.resolved.includes(n.thread) ? "✓" : n.unread ? "✦" : n.answer ? "◐" : "●"} ${n.outcome ? n.outcome.status + " · " : ""}${n.title} · ${location(n)} · ${n.text}`,
+          run: () => {
+            reading = n;
+            readOffset = 0;
+          },
+        })),
+      true,
+    );
+  }
   let composing: ReturnType<typeof row>;
   let chatThread: string | undefined,
     chatOffset = 0,
@@ -174,8 +228,6 @@ export async function createScreen(
     composing = row();
     mode = "input";
   }
-  const drafts = () =>
-    r.data.comments.filter((n) => n.kind === "Edit request" && !n.batch);
   // Copy from the current Ask card; never switch views to find an answer.
   function cardAnswer() {
     const thread =
@@ -250,8 +302,7 @@ export async function createScreen(
     return lineCache.lines;
   };
   let visibleCache:
-    | { source: DiffLine[]; headers: DiffLine[]; lines: DiffLine[] }
-    | undefined;
+    { source: DiffLine[]; headers: DiffLine[]; lines: DiffLine[] } | undefined;
   function lines(pear = idx) {
     const source = rawLines(pear);
     if (file) return source;
@@ -267,19 +318,11 @@ export async function createScreen(
   const clamp = (n: number, count: number) =>
     Math.max(0, Math.min(n, count - 1));
   const wide = () => out.columns >= 90;
-  const list = (
-    items: string[],
-    height: number,
-    sel: number,
-  ) => {
+  const list = (items: string[], height: number, sel: number) => {
     const start = Math.max(0, sel - height + 1);
     return items
       .slice(start, start + height)
-      .map((x, i) =>
-        i + start === sel
-          ? inv("› " + x)
-          : "  " + x,
-      );
+      .map((x, i) => (i + start === sel ? inv("› " + x) : "  " + x));
   };
   function frame(columns: number, rows: number, hostLine = (s: string) => s) {
     out = { columns, rows };
@@ -297,28 +340,63 @@ export async function createScreen(
     const inline = mode === "input" && detail;
     const groupInput = mode === "input" && !detail && ask;
     const groupEdit = mode === "input" && !detail && !ask;
-    if (mode === "drafts") {
-      title = `APPLY · select requests for ${host.name}`;
-      body = list(
-        drafts().map(
-          (n) =>
-            `${chosen.has(n.id) ? "[x]" : "[ ]"} ${clean(n.target?.path || n.title)}: ${clean(n.text)}`,
-        ),
-        Math.max(1, h - 4),
-        menu,
+    const wrapped = (s: string) => s.split("\n").flatMap((line) => wrap(line));
+    if (reading) {
+      const n = reading,
+        resolved = r.data.resolved.includes(n.thread);
+      title = `${clean(n.title)} · ${n.kind} · ${resolved ? "resolved" : "open"}`;
+      const interrupted =
+        n.batch &&
+        r.data.batches.find((b) => b.id === n.batch)?.status === "interrupted";
+      const unknown = "Outcome unknown; inspect the worktree/transcript";
+      const report = n.answer
+        ? `${n.kind === "Edit request" ? "Agent report · " + (n.outcome?.status ?? "unclassified") : "Answer"}: ${n.answer}${interrupted ? "\n" + unknown : ""}`
+        : n.batch
+          ? interrupted
+            ? unknown
+            : "No settled answer"
+          : "Unsent · local only";
+      const prefix = wrapped(
+        `${location(n)}\n${n.comparison} · revision ${n.revision}\n${n.text}`,
       );
-      const n = drafts()[menu];
-      if (n) body.push("", ...wrap(n.text).slice(0, 3));
-      else body.push("No saved edit requests. Press n to prepare one.");
-      help =
-        "n new request   Space select   Enter apply checked   d discard   Esc back";
+      const content = [
+        ...prefix,
+        ...wrapped(report),
+        ...wrapped([n.target?.excerpt, n.evidence].filter(Boolean).join("\n")),
+      ];
+      readLimit = Math.max(0, content.length - h);
+      readOffset = Math.min(readLimit, readOffset);
+      body = content.slice(readOffset, readOffset + h);
+      if (
+        n.answer &&
+        n.unread &&
+        !checking &&
+        !wrongScope &&
+        !overlay &&
+        readOffset + h > prefix.length &&
+        readOffset < prefix.length + wrapped(report).length
+      ) {
+        delete n.unread;
+        try {
+          r.store.save();
+        } catch (e) {
+          n.unread = true;
+          notice = String(e);
+        }
+      }
+      help = `j/k scroll · y copy · x ${resolved ? "reopen" : "resolve"} thread · Esc index · q close`;
     } else if (mode === "bases") {
-      title = "COMPARISON";
+      title = `Compare ${clean(r.snap.branch)} against…`;
       body = list(
-        refs.map((x) => clean(x || "Working tree")),
+        refs.map((ref) => clean(ref.replace(/^refs\/(?:heads\/)?/, "") || "Working tree")),
         h,
         menu,
       );
+      const start = Math.max(0, menu - h + 1);
+      body.forEach((_, i) => hit(1, i + 3, w, () => {
+        menu = start + i;
+        handle("", { name: "return" });
+      }));
       help = "j/k choose   Enter open   Esc back";
     } else {
       idx = clamp(idx, r.rows.length);
@@ -334,23 +412,42 @@ export async function createScreen(
       const allowed = filteredPears();
       const left = !ready
         ? [clip("◌ Grouping changes…", split || w)]
-        : cardViewport(allowed, idx, split || w, listRows || h, (i) => {
-            const section = r.rows[i];
-            return pearCard(
-              {
-                ...pearStats(section.primary, r.snap.regions),
-                ...activity[i],
-                status:
-                  pendingGroup === groupThread(section)
-                    ? "◐"
+        : cardViewport(
+            allowed,
+            idx,
+            split || w,
+            listRows || h,
+            (i) => {
+              const section = r.rows[i];
+              return pearCard(
+                {
+                  ...pearStats(section.primary, r.snap.regions),
+                  ...activity[i],
+                  status: r.data.comments.some(
+                    (n) =>
+                      (pendingGroup === n.thread || chatPending === n.id) &&
+                      destination(n, r.rows) === section.id,
+                  )
+                    ? "…"
                     : activity[i].status,
-                title: section.title,
-                index: i,
-                selected: i === idx,
-              },
-              split || w,
-            );
-          });
+                  title: section.title,
+                  index: i,
+                  selected: i === idx,
+                },
+                split || w,
+              );
+            },
+            (i, offset) => {
+              if (
+                mode === "review" &&
+                sidebar &&
+                (split || !detail) &&
+                !file &&
+                (!listRows || offset < listRows)
+              )
+                hit(1, 3 + offset, split || w, () => openHistory(r.rows[i].id));
+            },
+          );
       const width = w - (split ? split + 3 : 0);
       paneWidth = width;
       if (file) {
@@ -429,7 +526,7 @@ export async function createScreen(
           ...askCard(
             {
               ask: false,
-              label: "Edit request · whole pear",
+              label: "Task · whole pear",
               text: entry,
               caret,
             },
@@ -551,7 +648,7 @@ export async function createScreen(
                 pinned: parked
                   ? { pos: pinPos, continuation: parked.continuation }
                   : undefined,
-                label: `${ask ? "Ask pear" : "Edit request"} · ${location}`,
+                label: `${ask ? "Ask pear" : "Task"} · ${location}`,
                 text: parked?.text ?? entry,
                 caret: parked?.caret ?? caret,
                 ask: !!parked || ask,
@@ -580,7 +677,7 @@ export async function createScreen(
             : undefined,
         ),
       ];
-      if (seen.length && !overlay) {
+      if (seen.length && !checking && !wrongScope && !overlay) {
         for (const n of seen) delete n.unread;
         try {
           r.store.save();
@@ -607,8 +704,8 @@ export async function createScreen(
         (explanationLimit
           ? "< > scroll explanation   z collapse   j/k navigate"
           : detail
-            ? "z explanation  j/k lines  v range  f file  ? ask  A edits  Esc back"
-            : `j/k pears  Enter diff  ? ask  A edits  b base  r refresh  q return to ${host.name}`);
+            ? "z explanation  j/k lines  v range  f file  ? ask  & task  Esc back"
+            : `j/k pears  Enter diff  ? ask  & task  H threads  b base  r refresh  q return to ${host.name}`);
       if (group)
         help = group.folded
           ? "j/k pears   z expand thread   ? reply   Enter diff"
@@ -619,18 +716,21 @@ export async function createScreen(
         ? chatFolded
           ? "z unfold   Esc back to diff"
           : "Ctrl+S send   < > scroll with empty input   z fold (Ctrl+Z while typing)   Esc back to diff"
-        : "Enter newline   Ctrl+S save draft   Esc cancel";
+        : "Enter newline   Ctrl+S add task   Esc cancel";
     if (groupInput)
       help =
         "Enter newline   Ctrl+S send   < > scroll with empty input   z fold   Esc back to list";
     const status = clean(
       [
         `${host.name} ${agent.status() === "ready" || agent.status() === "completed" ? "connected" : agent.status()}`,
+        agent.status() === "uncertain" &&
+          "Outcome unknown; inspect the worktree/transcript",
+        unavailable(),
         busy ||
           notice ||
           (mode === "input"
             ? "Waiting for input"
-            : `${r.rows.length} pears · ${drafts().length} drafts`),
+            : `${r.rows.length} pears`),
         groupFilter && `Filter: ${groupFilter} (G clear)`,
         search && `Search: ${search} (n/N, G clear)`,
       ]
@@ -640,7 +740,7 @@ export async function createScreen(
     const tabs = w < 60 ? ["Menu"] : [...groups];
     let tabX = 1;
     for (const tab of tabs) {
-      hit(tabX, 1, tab.length, () => openMenu(tab));
+      if (!reading) hit(tabX, 1, tab.length, () => openMenu(tab));
       tabX += tab.length + 3;
     }
     // Overlay only its rectangle so theme previews retain a live surrounding diff.
@@ -711,6 +811,10 @@ export async function createScreen(
       notice = "Failed: " + String(e);
     } finally {
       busy = "";
+      if (deferredCheck && !ended) {
+        deferredCheck = false;
+        void checkCapture();
+      }
       render();
     }
   }
@@ -722,7 +826,7 @@ export async function createScreen(
     if (detail && (!readOnly || mark >= 0 || sel?.kind === "code")) {
       if (sel?.kind !== "code")
         throw Error(
-          "Select a numbered diff line, or prepare an edit from the pear list.",
+          "Select a numbered diff line, or add a task from the pear list.",
         );
       const range = ls.slice(
         Math.min(pos, mark < 0 ? pos : mark),
@@ -840,7 +944,7 @@ export async function createScreen(
   }
   let backAnchor: ReturnType<typeof anchor>;
   function persist() {
-    if (!ready) return;
+    if (!ready || wrongScope || checking) return;
     remember();
     view.data.pin = pin;
     view.data.context = [...expanded];
@@ -1016,6 +1120,15 @@ export async function createScreen(
       a = anchor(lines()[pos]),
       oldEditor = activeEditor();
     prefs.save({ ...old, ...p });
+    syncDisplay(old, p, a, oldEditor);
+    notice = "Preferences saved";
+  }
+  function syncDisplay(
+    old: Preferences,
+    p: Partial<Preferences>,
+    a: ReturnType<typeof anchor>,
+    oldEditor?: Editor,
+  ) {
     if (p.layout !== undefined) side = p.layout === "split";
     if (p.sidebar !== undefined) sidebar = p.sidebar;
     if (old.foldContext !== prefs.value.foldContext) {
@@ -1053,7 +1166,6 @@ export async function createScreen(
       p.numbers !== undefined
     )
       continuation = 0;
-    notice = "Preferences saved";
   }
   function settings(index = 1) {
     overlay = settingsSelector(
@@ -1075,24 +1187,41 @@ export async function createScreen(
     );
   }
   function reason(key: string) {
+    if (wrongScope && !["q", "D"].includes(key)) return stale;
+    if ((key === "?" || key === "&") && unavailable()) return unavailable();
     if (["F", "C", "E", "{", "}"].includes(key) && file)
       return "Return from full-file inspection first";
     if (key === "U" && !Object.values(view.data.editors).some((e) => e.text))
       return "No unsent compositions";
     if (
       !row() &&
-      !["P", ",", "K", "D", "U", "q", "I", "d", "W", "#", "s", "G"].includes(
-        key,
-      )
+      ![
+        "H",
+        "J",
+        "r",
+        "b",
+        "P",
+        ",",
+        "K",
+        "D",
+        "U",
+        "q",
+        "I",
+        "d",
+        "W",
+        "#",
+        "s",
+        "G",
+      ].includes(key)
     )
       return "No pear selected";
     if (
       busy &&
-      (key === "A" ||
+      (key === "b" ||
         (key === "?" && (detail || !(pendingGroup || chatPending))))
     )
       return `Wait for ${host.name}`;
-    if ((key === "?" || key === "A") && agent.status() === "disconnected")
+    if (key === "?" && agent.status() === "disconnected")
       return `${host.name} disconnected`;
     if (
       mode === "input" &&
@@ -1186,7 +1315,9 @@ export async function createScreen(
       return;
     }
     const p = prefs.value;
-    if (key === "P") {
+    if (key === "H" || key === "J")
+      openHistory(key === "H" ? row()?.id : undefined);
+    else if (key === "P") {
       overlay = themeSelector(
         themes,
         availableTheme(),
@@ -1319,7 +1450,7 @@ export async function createScreen(
         Object.values(view.data.editors)
           .filter((e) => e.text)
           .map((e) => ({
-            label: `${e.ask ? "Ask" : "Edit"} · ${e.anchor?.path || "whole pear"} · ${e.revision.slice(0, 8)} · ${e.text}`,
+            label: `${e.ask ? "Ask" : "Task"} · ${e.anchor?.path || "whole pear"} · ${e.revision.slice(0, 8)} · ${e.text}`,
             run: () => {
               const i = r.rows.findIndex((s) => s.id === e.pear);
               if (i >= 0 && e.revision === r.snap.revision) {
@@ -1355,11 +1486,11 @@ export async function createScreen(
           "F10 · Menu (including while typing)",
           "Enter/Tab · Focus diff; Enter toggles file header",
           "j/k · Move; ←/→ · Select side",
-          "v · Mark range; A then n · Prepare edit request",
+          "v · Mark range; & · Add a task for this session",
           "f · Inspect whole file; e · Fold context",
-          "b · Comparison; r · Refresh",
+          "r · Refresh comparison",
           "z · Explanation or Ask card",
-          "Ctrl+S · Send Ask / save edit draft",
+          "Ctrl+S · Send question / add session task",
         ].map((label) => ({ label, run: () => {} })),
       ]);
     else if (key === "D")
@@ -1371,6 +1502,7 @@ export async function createScreen(
           r.snap.comparison,
           "Config: " + prefs.file,
           "State: " + r.store.file,
+          ...(host.todoPath ? ["Session checklist: " + host.todoPath] : []),
         ]
           .flatMap((s) =>
             wrapTextWithAnsi(clean(s), Math.max(5, (out.columns || 80) - 4)),
@@ -1432,6 +1564,7 @@ export async function createScreen(
     refreshing = true;
     try {
       await r.refresh();
+      stale = "";
     } finally {
       refreshing = false;
       const i = r.rows.findIndex((s) => s.id === section);
@@ -1462,6 +1595,50 @@ export async function createScreen(
     explanationOffset = 0;
     mode = "review";
   }
+  async function checkCapture() {
+    const epoch = ++mountEpoch,
+      controller = r;
+    checking = true;
+    render();
+    try {
+      const current = await capture(mountCwd, controller.snap.base);
+      if (epoch !== mountEpoch || controller !== r || ended) return;
+      wrongScope =
+        current.root !== r.snap.root || current.branch !== r.snap.branch;
+      stale = wrongScope
+        ? "Worktree or branch changed · q then /reload and /pear"
+        : current.revision !== r.snap.revision
+          ? "Stale capture · press r to refresh"
+          : "";
+    } catch (e) {
+      if (epoch === mountEpoch && !ended) {
+        wrongScope = true; // Cannot prove that the retained store belongs to this worktree.
+        stale = `Cannot verify comparison · q then /reload and /pear: ${e}`;
+      }
+    } finally {
+      if (epoch === mountEpoch && !ended) {
+        checking = false;
+        render();
+      }
+    }
+  }
+  async function remount(currentCwd = cwd) {
+    if (ended) return;
+    mountCwd = currentCwd;
+    const old = prefs,
+      a = anchor(lines()[pos]),
+      editor = activeEditor();
+    prefs = preferences(r.snap.root);
+    if (prefs.error || notice === old.error) notice = prefs.error;
+    if (JSON.stringify(old.value) !== JSON.stringify(prefs.value))
+      syncDisplay(old.value, prefs.value, a, editor);
+    if (busy) {
+      deferredCheck = true;
+      render();
+      return;
+    }
+    await checkCapture();
+  }
   function close() {
     if (ended) return;
     try {
@@ -1476,11 +1653,49 @@ export async function createScreen(
     }
     closeFailed = false;
     clearTimeout(saveTimer);
+    mountEpoch++;
+    checking = deferredCheck = false;
     onClose();
   }
   function handle(ch: string, key: Key, fromAction = false) {
     try {
       if (key.ctrl && key.name === "c") return close();
+      if (wrongScope || checking) {
+        if (ch === "q" && mode !== "input") close();
+        return;
+      }
+      if (reading) {
+        if (key.name === "escape") openHistory(historySection);
+        else if (ch === "q") close();
+        else if (ch === "y")
+          clipboard(original(reading) + "\n" + (reading.answer ?? ""));
+        else if (ch === "x") {
+          const thread = reading.thread,
+            previous = r.data.resolved;
+          r.data.resolved = r.data.resolved.includes(thread)
+            ? r.data.resolved.filter((id) => id !== thread)
+            : [...r.data.resolved, thread];
+          try {
+            r.store.save();
+          } catch (e) {
+            r.data.resolved = previous;
+            throw e;
+          }
+        } else {
+          const step =
+            ch === "j" || key.name === "down"
+              ? 1
+              : ch === "k" || key.name === "up"
+                ? -1
+                : key.name === "pagedown"
+                  ? out.rows - 4
+                  : key.name === "pageup"
+                    ? 4 - out.rows
+                    : 0;
+          readOffset = Math.max(0, Math.min(readLimit, readOffset + step));
+        }
+        return;
+      }
       if (!fromAction) {
         if (key.name === "f10") {
           if (overlay) dismiss();
@@ -1587,8 +1802,29 @@ export async function createScreen(
         else if (ask && detail && pageStep)
           chatOffset = Math.max(0, chatOffset - pageStep * 3);
         else if (key.ctrl && key.name === "s" && entry.trim() && composing) {
-          if (busy || (ask && agent.status() === "busy")) {
+          if (unavailable()) {
+            notice = unavailable();
+            return;
+          }
+          if (ask && (busy || agent.status() === "busy")) {
             notice = `${host.name} is busy; your text is preserved.`;
+            return;
+          }
+          if (!ask) {
+            if (!host.saveTodo) throw Error("Session task storage unavailable");
+            const path = host.saveTodo({
+              root: r.snap.root,
+              comparison: r.snap.comparison,
+              revision: r.snap.revision,
+              pear: composing.title,
+              text: entry.trim(),
+              location: location({ title: composing.title, target }),
+            });
+            if (oldId) delete view.data.editors[oldId];
+            editorId = "";
+            mode = "review";
+            mark = -1;
+            notice = `Task saved · D for checklist path · on Pi quit: ${path}`;
             return;
           }
           const restoreRefused = (error: unknown) => {
@@ -1616,7 +1852,6 @@ export async function createScreen(
           const n = r.add(
             composing,
             entry.trim(),
-            !ask,
             target,
             group ? groupThread() : inlineAsk ? chatThread : undefined,
           );
@@ -1630,7 +1865,7 @@ export async function createScreen(
               `${host.name} is answering · browse while waiting`,
               async () => {
                 try {
-                  await r.submit([n], false);
+                  await r.submit(n);
                   notice = "Answer complete";
                 } catch (e) {
                   restoreRefused(e);
@@ -1650,7 +1885,7 @@ export async function createScreen(
             notice = "";
             void task(`${host.name} is answering…`, async () => {
               try {
-                await r.submit([n], false);
+                await r.submit(n);
                 notice = "Answer complete";
               } catch (e) {
                 restoreRefused(e);
@@ -1659,10 +1894,6 @@ export async function createScreen(
                 chatPending = "";
               }
             });
-          } else {
-            mode = "review";
-            mark = -1;
-            notice = "Draft saved · A to preview and apply";
           }
         } else {
           const previous =
@@ -1702,33 +1933,6 @@ export async function createScreen(
           else delete view.data.editors[oldId];
           editorId = "";
         }
-      } else if (mode === "drafts") {
-        const ds = drafts(),
-          n = ds[menu];
-        if (esc) mode = "review";
-        else if (ch === "n" && row() && !busy) beginComposer(false);
-        else if (up || down) menu = clamp(menu + (down ? 1 : -1), ds.length);
-        else if (ch === " " && n) {
-          if (chosen.has(n.id)) chosen.delete(n.id);
-          else chosen.add(n.id);
-        } else if (ch === "d" && n) {
-          r.data.comments = r.data.comments.filter((x) => x !== n);
-          r.store.save();
-          menu = clamp(menu, ds.length - 1);
-        } else if (enter && ds.some((n) => chosen.has(n.id))) {
-          mode = "review";
-          void task(
-            `${host.name} is applying requests · browse while waiting`,
-            async () => {
-              const send = ds.filter((n) => chosen.has(n.id));
-              await r.submit(send, true);
-              notice = r.snap.base
-                ? "Addressed · b → Working tree to inspect fixes"
-                : "Edit complete · inspect the refreshed diff";
-              await refreshAtCursor();
-            },
-          );
-        }
       } else if (mode === "bases") {
         if (esc) mode = "review";
         else if (up || down) menu = clamp(menu + (down ? 1 : -1), refs.length);
@@ -1740,6 +1944,7 @@ export async function createScreen(
             const next = await load(base),
               nextView = viewState(next.store.file);
             ready = false;
+            stale = "";
             r = next;
             view = nextView;
             groupFilter = search = editorId = "";
@@ -1903,10 +2108,8 @@ export async function createScreen(
         if (e) resume(view.data.editors[editorKey(e)]);
       } else if (ch === "?" && row() && !busy) {
         beginComposer(true);
-      } else if (ch === "A" && !busy) {
-        mode = "drafts";
-        menu = 0;
-        chosen = new Set(drafts().map((n) => n.id));
+      } else if (ch === "&" && row() && !unavailable()) {
+        beginComposer(false);
       } else if (ch === "r" && !busy)
         void task(`Grouping changes with ${host.name}…`, async () => {
           await refreshAtCursor();
@@ -1915,7 +2118,7 @@ export async function createScreen(
       else if (ch === "b" && !busy)
         void task("Reading branches…", async () => {
           refs = ["", ...(await branches(cwd))];
-          menu = 0;
+          menu = Math.max(0, refs.indexOf(r.snap.base));
           mode = "bases";
         });
     } catch (e) {
@@ -1938,6 +2141,7 @@ export async function createScreen(
   });
   return {
     frame,
+    remount,
     handle,
     close,
     paste(text: string) {
@@ -1953,6 +2157,7 @@ export async function createScreen(
       render();
     },
     click(x: number, y: number) {
+      if (wrongScope || checking) return false;
       const item = hits.findLast((i) => i.y === y && x >= i.x && x < i.end);
       if (!item) return false;
       try {

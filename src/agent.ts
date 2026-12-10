@@ -2,6 +2,18 @@ import { validate, type Analysis } from "./analysis.ts";
 import type { Region } from "./git.ts";
 import type { Note } from "./state.ts";
 
+import { Type } from "typebox";
+// Retained for reading historical edit reports.
+export const OutcomeSchema = Type.Object({
+  status: Type.Union([
+    Type.Literal("applied"),
+    Type.Literal("partially_applied"),
+    Type.Literal("not_applied"),
+    Type.Literal("failed"),
+  ]),
+  explanation: Type.String({ pattern: "\\S" }),
+});
+
 export interface Binding {
   session: string;
   generation: string;
@@ -19,14 +31,14 @@ export type AgentRequest = {
   binding: Binding;
   revision: string;
   comparison: string;
+  comparisonMode: "working" | "committed";
 } & (
   | { kind: "group"; regions: Region[] }
   | { kind: "ask"; question: Target }
-  | { kind: "apply"; edits: Target[]; workRevision: string }
 );
 export type AgentResult = { id: string; binding: Binding; revision: string } & (
   | { kind: "group"; analysis: Analysis }
-  | { kind: "ask" | "apply"; replies: Record<string, string> }
+  | { kind: "ask"; replies: Record<string, string> }
 );
 export type Phase =
   | "ready"
@@ -62,27 +74,5 @@ export function decodeResult(request: AgentRequest, raw: string): AgentResult {
       kind,
       analysis: validate(JSON.parse(raw), request.regions),
     };
-  if (kind === "ask")
-    return {
-      id,
-      binding,
-      revision,
-      kind,
-      replies: { [request.question.id]: raw },
-    };
-  const replies = JSON.parse(raw);
-  if (
-    !replies ||
-    Array.isArray(replies) ||
-    typeof replies !== "object" ||
-    Object.keys(replies).length !== request.edits.length ||
-    request.edits.some(
-      (n) =>
-        !Object.hasOwn(replies, n.id) ||
-        typeof replies[n.id] !== "string" ||
-        !replies[n.id].trim(),
-    )
-  )
-    throw Error("Apply must answer exactly the selected edit IDs");
-  return { id, binding, revision, kind, replies };
+  return { id, binding, revision, kind, replies: { [request.question.id]: raw } };
 }
