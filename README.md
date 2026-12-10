@@ -4,7 +4,21 @@ Pear helps developers review changes written by coding agents. It groups related
 
 ## Install and open your first review
 
-You'll need Git, Node.js 22.19 or later, npm, and interactive Pi with a model configured. Install `pear-review` from the root of this checkout:
+You'll need Git, Node.js 22.19 or later, npm, and interactive Pi with a model configured.
+
+### Install a tagged release from GitHub
+
+Pi supports [installing Git packages at a specific tag](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md). For example, once Pear publishes a `v0.1.0` tag containing the built extension, run this in your terminal:
+
+```sh
+pi install git:github.com/MukundiCode/pear-review@v0.1.0
+```
+
+Use a [published tag](https://github.com/MukundiCode/pear-review/tags) in place of `v0.1.0`. Until a built release is tagged, use the checkout instructions below.
+
+### Install from a local checkout
+
+Clone [`MukundiCode/pear-review`](https://github.com/MukundiCode/pear-review), then run these commands from the root of the checkout:
 
 ```sh
 npm ci
@@ -12,7 +26,15 @@ npm run build
 pi install "$PWD"
 ```
 
-Keep the checkout in place; Pi loads it from that directory. Start `pi` in the Git repository you want to review. If Pi was already running there during installation, run `/reload` first. Then run `/pear` with no arguments.
+Keep the local checkout in place; Pi loads it from that directory.
+
+### Open a review
+
+Start `pi` in the Git repository **you want to review**. If Pi was already running there when you installed Pear, run `/reload` in that session to load the extension. Then run:
+
+```text
+/pear
+```
 
 The first review shows committed changes from the common ancestor with `master` (or `main` if there's no `master`) to `HEAD`. If there's no default base, common ancestor, or first commit, Pear opens **Working tree** instead. Press `b` to choose another branch or switch to **Working tree** for saved, uncommitted changes, including non-ignored untracked files.
 
