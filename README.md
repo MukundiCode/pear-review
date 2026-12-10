@@ -8,13 +8,13 @@ You'll need Git, Node.js 22.19 or later, npm, and interactive Pi with a model co
 
 ### Install a tagged release from GitHub
 
-Pi supports [installing Git packages at a specific tag](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md). For example, once Pear publishes a `v0.1.0` tag containing the built extension, run this in your terminal:
+To install Pear Review pinned to `v0.1.0`, run this in your terminal:
 
 ```sh
 pi install git:github.com/MukundiCode/pear-review@v0.1.0
 ```
 
-Use a [published tag](https://github.com/MukundiCode/pear-review/tags) in place of `v0.1.0`. Until a built release is tagged, use the checkout instructions below.
+For a different version, choose a [published release tag](https://github.com/MukundiCode/pear-review/tags) and replace `v0.1.0` in the command with that tag.
 
 ### Install from a local checkout
 
