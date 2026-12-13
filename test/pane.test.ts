@@ -285,10 +285,22 @@ for (const cols of [80, 140])
     key("\x1b");
     await frame(/j\/k pears/);
     assert.equal(tasks.length, 0);
-    key("&Review alpha later\x13");
-    await frame(/Task saved/);
+    const taskText = ["Review alpha later", ...Array.from({ length: 9 }, (_, i) => `Section ${i + 1}`)].join("\n");
+    key("&" + taskText.replaceAll("\n", "\r") + "\x13");
+    const savedPear = await frame(/✓ Task saved · whole pear/);
+    assert.match(savedPear, /Review alpha later/);
+    assert.doesNotMatch(savedPear, /\^S save|Section 9/);
+    key(">>>");
+    await frame(/Section 9/);
+    key("<<<");
+    await frame(/Review alpha later/);
+    key("\x13j");
+    assert.doesNotMatch(await frame(/> 2\. beta/), /Review alpha later/);
+    key("k");
+    await frame(/Review alpha later/);
+    assert.equal(tasks.length, 1);
     assert.match(tasks[0].location, /Whole pear/);
-    assert.equal(tasks[0].text, "Review alpha later");
+    assert.equal(tasks[0].text, taskText);
     key("ctT?Wy?\rExplain.");
     screen.handle("", { name: "home" });
     screen.handle("", { name: "left" }); // End of first line.
@@ -348,7 +360,11 @@ for (const cols of [80, 140])
     key("\x1b");
     await frame(/\[ prev/);
     key("&Update alpha\rkeep it small\x13");
-    await frame(/Task saved/);
+    const savedLine = await frame(/✓ Task saved · alpha\.txt R1/);
+    assert.match(savedLine, /Update alpha/);
+    assert.match(savedLine, /keep it small/);
+    key("\x1b");
+    assert.doesNotMatch(await frame(/\[ prev/), /✓ Task saved/);
     assert.equal(tasks.length, 2);
     assert.equal(tasks[1].text, "Update alpha\nkeep it small");
     assert.equal(tasks[1].location, "alpha.txt: After 1 → After 1");

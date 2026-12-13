@@ -8,13 +8,13 @@ You'll need Git, Node.js 22.19 or later, npm, and interactive Pi with a model co
 
 ### Install a tagged release from GitHub
 
-To install Pear Review pinned to `v0.1.0`, run this in your terminal:
+To install Pear Review pinned to `v0.2.0`, run this in your terminal:
 
 ```sh
-pi install git:github.com/MukundiCode/pear-review@v0.1.0
+pi install git:github.com/MukundiCode/pear-review@v0.2.0
 ```
 
-For a different version, choose a [published release tag](https://github.com/MukundiCode/pear-review/tags) and replace `v0.1.0` in the command with that tag.
+For a different version, choose a [published release tag](https://github.com/MukundiCode/pear-review/tags) and replace `v0.2.0` in the command with that tag.
 
 ### Install from a local checkout
 
@@ -42,7 +42,7 @@ The first review shows committed changes from the common ancestor with `master` 
 
 Select a pear to read its explanation. Press `Enter` to inspect the diff, then `?` on a line to ask why it changed. Use `?` in the list for a question about the whole pear. Questions are read-only; asking for a fix in a question doesn't authorize one.
 
-To leave a task for later, press `&` on a pear, line, or selected range. Type what needs to change and press `Ctrl+S`. Pear records it in the Pi session without asking the model or editing any files. When you quit Pi (not when you close Pear or run `/reload`), Pear writes that session’s tasks to a Markdown checklist. Press `D` to see the full checklist path, under `todos/` in the Pear state directory (normally `~/.local/state/pear-review`).
+To leave a task for later, press `&` on a pear, line, or selected range. Type what needs to change and press `Ctrl+S`. The saved task stays in a read-only card on that pear or line. Use `<` and `>` to scroll through it, or `Esc` to dismiss the card without removing the task. Pear records it in the Pi session without asking the model or editing any files. When you quit Pi (not when you close Pear or run `/reload`), Pear writes that session’s tasks to a Markdown checklist. Press `D` to see the full checklist path, under `todos/` in the Pear state directory (normally `~/.local/state/pear-review`).
 
 ## Keyboard shortcuts
 

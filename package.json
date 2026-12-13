@@ -1,6 +1,6 @@
 {
   "name": "pear-review",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A keyboard-first terminal review of related Git changes, connected to your Pi session",
   "type": "module",
   "keywords": [

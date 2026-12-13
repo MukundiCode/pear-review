@@ -282,6 +282,7 @@ export type InlineComposer = {
   text: string;
   caret: number;
   ask: boolean;
+  savedTask?: { offset: number; page: number };
   // A submitted Ask can stay attached to its source row after focus returns to the diff.
   pinned?: { pos: number; continuation: number };
   folded?: boolean;
@@ -379,6 +380,19 @@ export function askCard(
   const justify = (s: string, hint: string) =>
     pad(clip(s, inner - visibleWidth(hint) - 1), inner - visibleWidth(hint)) +
     dim(hint);
+  if (e.savedTask) {
+    const rows = e.text.split("\n").flatMap((line) =>
+      wrapTextWithAnsi(clean(line), Math.max(1, inner)),
+    );
+    const page = Math.max(1, Math.min(7, h - 1));
+    const start = Math.min(e.savedTask.offset, Math.max(0, rows.length - page));
+    e.savedTask.offset = start;
+    e.savedTask.page = page;
+    return [
+      band(fg(`✓ Task saved · ${clean(e.label)}`, 81), "heading"),
+      ...rows.slice(start, start + page).map((s) => band(s, "question")),
+    ].slice(0, h);
+  }
   if (e.folded)
     return [
       band(

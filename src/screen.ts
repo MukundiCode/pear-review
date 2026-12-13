@@ -218,7 +218,18 @@ export async function createScreen(
     }
     return card;
   }
+  let savedTask: { editor: Editor; offset: number; page: number } | undefined;
+  function visibleTask() {
+    const e = savedTask?.editor;
+    if (
+      mode !== "review" || !e || e.pear !== row()?.id ||
+      e.revision !== r.snap.revision || e.file !== file || e.detail !== detail
+    ) return;
+    const line = detail && lines()[pos];
+    if (!detail || (line && matches(line, e.anchor))) return savedTask;
+  }
   function focusGroup() {
+    savedTask = undefined;
     const card = groupCard(true)!;
     card.folded = false;
     entry = card.text;
@@ -235,7 +246,7 @@ export async function createScreen(
         ? detail
           ? chatThread
           : groupThread()
-        : mode === "review" && !detail && groupCard()?.folded === false
+        : mode === "review" && !detail && !visibleTask() && groupCard()?.folded === false
           ? groupThread()
           : undefined;
     if (thread)
@@ -404,10 +415,12 @@ export async function createScreen(
         ls = lines();
       pos = clamp(pos, ls.length);
       const activity = pearActivity(r.rows, r.data.comments, r.data.resolved);
-      const group = !detail && !file && !groupEdit ? groupCard() : undefined;
+      const receipt = visibleTask();
+      const taskCard = groupEdit || (!!receipt && !detail);
+      const group = !detail && !file && !taskCard ? groupCard() : undefined;
       // When a side-by-side list won't fit, keep a small navigable list above the card.
       const listRows =
-        (group || groupEdit) && !split && sidebar ? Math.min(3, h) : 0;
+        (group || taskCard) && !split && sidebar ? Math.min(3, h) : 0;
       const rightHeight = h - listRows;
       const allowed = filteredPears();
       const left = !ready
@@ -495,16 +508,17 @@ export async function createScreen(
                 l.number === pin!.number,
             )
           : -1;
-      const parked = pinPos >= 0 && !group && !groupEdit ? pin : undefined;
+      const parked = pinPos >= 0 && !group && !groupEdit && !receipt ? pin : undefined;
       // On very short terminals prioritize the anchored row and editor over the explanation.
-      if ((inline && !chatFolded) || (parked && !parked.folded))
+      if ((inline && !chatFolded) || (receipt && detail) || (parked && !parked.folded))
         header.splice(
           Math.max(0, h - (parked || (ask && chatThread) ? 12 : 6)),
         );
       const coord = (s: string) =>
         s.startsWith("−") ? "L" + s.slice(1) : "R" + s;
-      const location = target
-        ? `${target.path} ${coord(target.start)}${target.end === target.start ? "" : "–" + coord(target.end)}`
+      const at = receipt ? receipt.editor.target : target;
+      const location = at
+        ? `${at.path} ${coord(at.start)}${at.end === at.start ? "" : "–" + coord(at.end)}`
         : composing?.title || "pear";
       const shownThread =
         parked?.thread ?? (inline && ask ? chatThread : undefined);
@@ -520,14 +534,15 @@ export async function createScreen(
             : `${host.name}: ` + (chatError || "No answer received."),
       ]);
       const seen: Note[] = [];
-      if (groupEdit) {
+      if (taskCard) {
         header.splice(Math.max(1, rightHeight - 5));
         header.push(
           ...askCard(
             {
               ask: false,
-              label: "Task · whole pear",
-              text: entry,
+              label: receipt ? "whole pear" : "Task · whole pear",
+              text: receipt?.editor.text ?? entry,
+              savedTask: receipt,
               caret,
             },
             width,
@@ -643,13 +658,14 @@ export async function createScreen(
           side,
           continuation,
           inline ? { ...diffScroll } : diffScroll,
-          inline || parked
+          inline || parked || (receipt && detail)
             ? {
                 pinned: parked
                   ? { pos: pinPos, continuation: parked.continuation }
                   : undefined,
-                label: `${ask ? "Ask pear" : "Task"} · ${location}`,
-                text: parked?.text ?? entry,
+                label: receipt ? location : `${ask ? "Ask pear" : "Task"} · ${location}`,
+                text: receipt?.editor.text ?? parked?.text ?? entry,
+                savedTask: receipt,
                 caret: parked?.caret ?? caret,
                 ask: !!parked || ask,
                 folded: parked?.folded ?? (ask && chatFolded),
@@ -706,6 +722,7 @@ export async function createScreen(
           : detail
             ? "z explanation  j/k lines  v range  f file  ? ask  & task  Esc back"
             : `j/k pears  Enter diff  ? ask  & task  H threads  b base  r refresh  q return to ${host.name}`);
+      if (receipt) help = "< > scroll task   Esc dismiss   & new task";
       if (group)
         help = group.folded
           ? "j/k pears   z expand thread   ? reply   Enter diff"
@@ -854,6 +871,7 @@ export async function createScreen(
         excerpt: sel.text.slice(0, 8000),
       };
     }
+    savedTask = undefined;
     ask = readOnly;
     target = selection;
     composing = section;
@@ -1756,7 +1774,11 @@ export async function createScreen(
             : r.data.comments.some((n) => n.thread === groupThread()));
         if (mode !== "input" || emptyFollowUp) pageStep = angleStep;
       }
-      if (mode === "input") {
+      const receipt = (esc || pageStep) && visibleTask();
+      if (receipt) {
+        if (esc) savedTask = undefined;
+        else receipt.offset = Math.max(0, receipt.offset + pageStep * receipt.page);
+      } else if (mode === "input") {
         const original = activeEditor();
         const oldId = original && editorKey(original);
         const group = ask && !detail ? groupCard(true) : undefined;
@@ -1811,6 +1833,7 @@ export async function createScreen(
             return;
           }
           if (!ask) {
+            if (!original) throw Error("No task target selected");
             if (!host.saveTodo) throw Error("Session task storage unavailable");
             const path = host.saveTodo({
               root: r.snap.root,
@@ -1820,6 +1843,11 @@ export async function createScreen(
               text: entry.trim(),
               location: location({ title: composing.title, target }),
             });
+            savedTask = {
+              editor: { ...original, text: entry.trim() },
+              offset: 0,
+              page: 1,
+            };
             if (oldId) delete view.data.editors[oldId];
             editorId = "";
             mode = "review";
