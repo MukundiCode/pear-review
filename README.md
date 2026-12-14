@@ -2,6 +2,10 @@
 
 Pear helps developers review changes written by coding agents. It groups related changes across files into a *pear*: one explanation of what changed, alongside the diff that supports it. You can ask about either without leaving your Pi session.
 
+## Demo (1:21)
+
+https://github.com/user-attachments/assets/73a619f2-1d9c-42be-a086-4125938aa32c
+
 ## Install and open your first review
 
 You'll need Git, Node.js 22.19 or later, npm, and interactive Pi with a model configured.
